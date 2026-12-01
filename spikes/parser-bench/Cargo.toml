@@ -1,0 +1,19 @@
+[package]
+name = "parser-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Fora do workspace raiz (D-001): o spike é isolado.
+[workspace]
+
+[dependencies]
+tree-sitter = "0.24"
+tree-sitter-language = "0.1"
+encoding_rs = "0.8"
+regex = "1"
+walkdir = "2"
+serde_json = "1"
+
+[build-dependencies]
+cc = "1"

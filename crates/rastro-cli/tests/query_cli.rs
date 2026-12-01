@@ -1,0 +1,140 @@
+//! `rastro brief`, `rastro search` e `rastro verify --fresh` sobre cópias das fixtures (D-005).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn copia(name: &str, indexar: bool) -> PathBuf {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/advpl");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for e in std::fs::read_dir(src).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_file() {
+            std::fs::copy(&p, dir.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    if indexar {
+        assert!(rastro(&["index", dir.to_str().unwrap()]).status.success());
+    }
+    dir
+}
+
+fn rastro(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rastro"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn out(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
+}
+
+#[test]
+fn brief_exit_codes() {
+    let dir = copia("cli_brief", true);
+    let d = dir.to_str().unwrap();
+    let o = rastro(&["brief", "U_RFXPEX01", "--dir", d]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert_eq!(out(&o).matches("`U_RFXPE01` (pe_execblock.prw:").count(), 2);
+
+    let o = rastro(&["brief", "FSOMA", "--dir", d]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert!(out(&o).contains("2 candidatas"), "{}", out(&o));
+
+    let o = rastro(&["brief", "FSOMA@static_function.prw", "--dir", d]);
+    assert!(
+        out(&o).starts_with("# FSOMA@static_function.prw\n"),
+        "{}",
+        out(&o)
+    );
+
+    // D-012: nome chamado nas fixtures, mas não definido nelas.
+    let o = rastro(&["brief", "mata410", "--dir", d]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert!(
+        out(&o).starts_with("# MATA410: externo (não definido nos fontes indexados)\n"),
+        "{}",
+        out(&o)
+    );
+    assert!(out(&o).contains("## Chamado por"), "{}", out(&o));
+    assert_eq!(out(&o).matches("(execauto.prw:").count(), 1, "{}", out(&o));
+    let o = rastro(&["brief", "SA1", "--dir", d]);
+    assert!(out(&o).contains("## Usado por (table)"), "{}", out(&o));
+
+    let o = rastro(&["brief", "NAOEXISTE", "--dir", d]);
+    assert_eq!(o.status.code(), Some(1), "{}", out(&o));
+    assert!(out(&o).contains("não encontrado"), "{}", out(&o));
+
+    assert_eq!(rastro(&["brief", "--dir", d]).status.code(), Some(2));
+    assert_eq!(rastro(&["brief", "X", "--zzz", d]).status.code(), Some(2));
+}
+
+#[test]
+fn search_acha_literal_e_aceita_aspas_e_parenteses() {
+    let dir = copia("cli_search", true);
+    let d = dir.to_str().unwrap();
+    let o = rastro(&["search", "MV_RFXDIAS", "--dir", d]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert!(out(&o).contains("tabela_parametro.prw:"), "{}", out(&o));
+    assert!(out(&o).contains("  string  MV_RFXDIAS"), "{}", out(&o));
+
+    // D-012: prefixo de chamada externa, sem diferença de caixa; `--limit` vale para o total.
+    let o = rastro(&["search", "mata4", "--dir", d]);
+    assert!(
+        out(&o).contains("execauto.prw:9  call  MATA410"),
+        "{}",
+        out(&o)
+    );
+    let o = rastro(&["search", "DBS", "--dir", d, "--limit", "2"]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    let linhas: Vec<_> = out(&o).lines().map(str::to_string).collect();
+    assert_eq!(linhas.len(), 2, "{}", out(&o));
+    assert!(
+        linhas.iter().all(|l| l.contains("  call  DBS")),
+        "{}",
+        out(&o)
+    );
+
+    let o = rastro(&["search", "\"x\" (y)", "--dir", d, "--limit", "5"]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert_eq!(
+        rastro(&["search", "x", "--dir", d, "--limit", "a"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn verify_fresh_exit_codes() {
+    let dir = copia("cli_verify", true);
+    let d = dir.to_str().unwrap();
+    let o = rastro(&["verify", "--fresh", "--dir", d]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+
+    std::fs::write(
+        dir.join("user_function.prw"),
+        "// rastro-fixture: synthetic\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("nova.prw"), "// rastro-fixture: synthetic\n").unwrap();
+    std::fs::remove_file(dir.join("execauto.prw")).unwrap();
+    let o = rastro(&["verify", "--fresh", "--dir", d]);
+    assert_eq!(o.status.code(), Some(1), "{}", out(&o));
+    for s in [
+        "alterado: user_function.prw",
+        "novo: nova.prw",
+        "removido: execauto.prw",
+    ] {
+        assert!(out(&o).contains(s), "{s}\n{}", out(&o));
+    }
+
+    let sem = copia("cli_verify_sem_indice", false);
+    let o = rastro(&["verify", "--fresh", "--dir", sem.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(2), "{}", out(&o));
+    assert!(out(&o).contains("rode `rastro index"), "{}", out(&o));
+    assert!(!sem.join(".rastro").exists());
+    assert_eq!(rastro(&["verify", "--dir", d]).status.code(), Some(2));
+}

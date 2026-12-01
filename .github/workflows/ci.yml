@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  # Corpus público em commits fixos (P15); o relatório do index vai para o resumo do job (P19).
+  corpus:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: corpus/public
+          key: corpus-${{ hashFiles('scripts/fetch-corpus.sh') }}
+      - run: scripts/fetch-corpus.sh
+      - run: cargo build --release
+      - name: rastro index corpus/public
+        run: |
+          # o cache guarda o .rastro do run anterior; apaga para indexar do zero
+          rm -rf corpus/public/.rastro
+          ./target/release/rastro index corpus/public | tee index.txt
+          {
+            echo '## rastro index no corpus público'
+            echo '```'
+            cat index.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - run: ./target/release/rastro verify --fresh --dir corpus/public
