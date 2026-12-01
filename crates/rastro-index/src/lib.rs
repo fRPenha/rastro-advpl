@@ -8,6 +8,7 @@ use rusqlite::{Connection, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub mod dict;
 pub mod query;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -28,6 +29,8 @@ CREATE TABLE IF NOT EXISTS edges(src INTEGER, dst TEXT NOT NULL, kind TEXT NOT N
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, kind);
 CREATE INDEX IF NOT EXISTS edges_file ON edges(file);
 CREATE TABLE IF NOT EXISTS warnings(kind TEXT NOT NULL, prefix TEXT NOT NULL, keys TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dict_attrs(symbol INTEGER NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS dict_attrs_symbol ON dict_attrs(symbol);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(text, kind UNINDEXED, file UNINDEXED, line UNINDEXED);
 ";
 
@@ -43,6 +46,8 @@ pub struct Report {
     pub writes: u64,
     /// `prefixo: chave1, chave2`.
     pub warnings: Vec<String>,
+    /// Registros por CSV do dicionário (`sx3.csv`, linhas), na ordem de `dict::FILES`.
+    pub dict: Vec<(String, usize)>,
 }
 
 /// Fontes sob `dir` em ordem estável, sem descer em `.rastro`.
@@ -111,6 +116,12 @@ fn rel(dir: &Path, path: &Path) -> String {
 }
 
 pub fn index(dir: &Path) -> Result<Report> {
+    index_dict(dir, None)
+}
+
+/// Indexa fontes e, se houver, o dicionário em CSV (D-008). Sem `dict`, reusa o diretório da
+/// última execução (`meta 'dict'`).
+pub fn index_dict(dir: &Path, dict: Option<&Path>) -> Result<Report> {
     let root = dir.join(".rastro");
     std::fs::create_dir_all(&root)?;
     let ignore = root.join(".gitignore");
@@ -133,7 +144,7 @@ pub fn index(dir: &Path) -> Result<Report> {
         .ok();
     let rebuilt = old_config.as_deref() != Some(config.as_str());
     if rebuilt {
-        for t in ["files", "symbols", "edges", "fts", "warnings"] {
+        for t in ["files", "symbols", "edges", "fts", "warnings", "dict_attrs"] {
             tx.execute(&format!("DROP TABLE {t}"), [])?;
         }
         tx.execute_batch(SCHEMA)?;
@@ -174,6 +185,43 @@ pub fn index(dir: &Path) -> Result<Report> {
         }
         store(&tx, &rel, &hash, &rastro_parser::parse_bytes(&raw), &rules)?;
     }
+    let dict = match dict {
+        Some(d) => {
+            let d = std::fs::canonicalize(d).map_err(|e| format!("--dict {}: {e}", d.display()))?;
+            tx.execute(
+                "INSERT OR REPLACE INTO meta(k, v) VALUES ('dict', ?1)",
+                [d.to_string_lossy()],
+            )?;
+            Some(d)
+        }
+        None => tx
+            .query_row("SELECT v FROM meta WHERE k = 'dict'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .ok()
+            .map(PathBuf::from),
+    };
+    for (kind, path, rel) in dict.as_deref().map(dict::list).unwrap_or_default() {
+        let raw = std::fs::read(&path)?;
+        let hash = hash(&raw);
+        match known.remove(&rel) {
+            None => rep.new += 1,
+            Some((_, old)) if old == hash => {
+                rep.unchanged += 1;
+                continue;
+            }
+            Some((id, _)) => {
+                rep.changed += 1;
+                forget(&tx, id, &rel)?;
+            }
+        }
+        let (_, enc) = rastro_parser::decode(&raw);
+        tx.execute(
+            "INSERT INTO files(path, hash, encoding) VALUES (?1, ?2, ?3)",
+            params![rel, hash, enc_name(enc)],
+        )?;
+        dict::store(&tx, kind, &rel, tx.last_insert_rowid(), &raw, &rules)?;
+    }
     for (rel, (id, _)) in &known {
         rep.removed += 1;
         forget(&tx, *id, rel)?;
@@ -200,6 +248,14 @@ pub fn index(dir: &Path) -> Result<Report> {
     };
     rep.symbols = count("symbols")? as usize;
     rep.edges = count("edges")? as usize;
+    let mut st = conn.prepare(
+        "SELECT substr(f.path, 6), (SELECT count(*) FROM symbols s
+           WHERE s.file = f.path AND s.kind <> 'expr')
+         FROM files f WHERE f.path LIKE 'dict:%' ORDER BY f.path",
+    )?;
+    rep.dict = st
+        .query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?
+        .collect::<rusqlite::Result<_>>()?;
     let mut st = conn.prepare("SELECT prefix, keys FROM warnings ORDER BY prefix")?;
     rep.warnings = st
         .query_map([], |r| {
@@ -214,6 +270,10 @@ pub fn index(dir: &Path) -> Result<Report> {
 }
 
 fn forget(tx: &Connection, id: i64, rel: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM dict_attrs WHERE symbol IN (SELECT id FROM symbols WHERE file = ?1)",
+        [rel],
+    )?;
     for t in ["files WHERE id", "edges WHERE file", "fts WHERE file"] {
         tx.execute(&format!("DELETE FROM {t} = ?1"), [id])?;
     }
@@ -233,10 +293,7 @@ fn key_scope(name: &str, kind: FuncKind, scope: &Scope, rel: &str) -> (String, S
 }
 
 fn store(tx: &Connection, rel: &str, hash: &str, ir: &FileIr, rules: &Rules) -> Result<()> {
-    let enc = match ir.encoding {
-        Encoding::Utf8 => "utf8",
-        Encoding::Cp1252 => "cp1252",
-    };
+    let enc = enc_name(ir.encoding);
     tx.execute(
         "INSERT INTO files(path, hash, encoding) VALUES (?1, ?2, ?3)",
         params![rel, hash, enc],
@@ -283,6 +340,13 @@ fn store(tx: &Connection, rel: &str, hash: &str, ir: &FileIr, rules: &Rules) -> 
         edge.execute(params![src, dst, e.kind, fid, e.line])?;
     }
     Ok(())
+}
+
+fn enc_name(e: Encoding) -> &'static str {
+    match e {
+        Encoding::Utf8 => "utf8",
+        Encoding::Cp1252 => "cp1252",
+    }
 }
 
 fn serde_kind(k: FuncKind) -> &'static str {

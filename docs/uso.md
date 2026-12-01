@@ -9,7 +9,7 @@ lista no stderr e sai com código 2.
 ## rastro index
 
 ```
-rastro index <dir>
+rastro index <dir> [--dict <pasta>]
 ```
 
 Lê os fontes ADVPL/TLPP de `<dir>` (`.prw .prx .tlpp .ch .aph .apw`) e grava o
@@ -51,6 +51,21 @@ deixa a saída limpa.
 Índice gravado por versão anterior do Rastro (schema diferente) é recriado do
 zero no próximo `rastro index`. Até lá, `brief`, `search` e `mcp` param com
 "índice de versão anterior em <dir>: rode \`rastro index <dir>\`".
+
+`--dict <pasta>` lê também o dicionário SX e o menu em CSV
+([dicionario.md](dicionario.md)). O stdout ganha uma linha com as linhas lidas
+de cada CSV:
+
+```bash
+rastro index fixtures/advpl --dict fixtures/dict
+```
+
+```
+dicionário: menu.csv 1, six.csv 1, sx2.csv 1, sx3.csv 3, sx6.csv 1, sx7.csv 1, sx9.csv 1
+```
+
+O caminho fica gravado no índice: o próximo `rastro index <dir>` relê a mesma
+pasta. CSV sem coluna obrigatória sai com código 2 e cita o arquivo e a coluna.
 
 ## rastro brief
 
@@ -143,6 +158,53 @@ rastro brief MsExecAuto --dir fixtures/advpl
 Tabela, campo e parâmetro saem agrupados por tipo de uso, por exemplo
 `## Usado por (table)` no `rastro brief SA1`.
 
+### Com dicionário
+
+Índice feito com `--dict` (ver [dicionario.md](dicionario.md)) completa o
+brief com as colunas do dicionário. Tabela mostra os índices (SIX), os
+relacionamentos (SX9) e o total de campos; campo mostra os gatilhos (SX7).
+
+```bash
+rastro brief ZZ1_COD --dir fixtures/advpl
+```
+
+```
+# ZZ1_COD
+
+- tipo: campo (SX3)
+- origem: dict:sx3.csv:3
+- X3_ARQUIVO: ZZ1
+- X3_CAMPO: ZZ1_COD
+- X3_TIPO: C
+- X3_TAMANHO: 6
+...
+- X3_VALID: U_RFXDIC01(M->ZZ1_COD)
+
+## Gatilhos (SX7)
+
+- `ZZ1_COD#001`: X7_REGRA=U_RFXDIC02(M->ZZ1_COD), X7_CDOMIN=ZZ1_DESC
+```
+
+Função chamada numa validação ou num gatilho mostra a origem em "Chamado por",
+no formato `CAMPO:COLUNA`. Função do menu ganha a seção "Menu":
+
+```bash
+rastro brief U_RFXDIC03 --dir fixtures/advpl
+```
+
+```
+# U_RFXDIC03
+
+- tipo: user
+- arquivo: dicionario.prw
+- linhas: 11-14
+
+## Menu
+
+- `SIGAFAT > Atualizações > Cadastros > Teste ZZ1` (dict:menu.csv:2)
+...
+```
+
 ## rastro search
 
 ```
@@ -186,8 +248,8 @@ alias_campo.prw:9  call  DBSEEK
 rastro verify --fresh [--dir <dir>]
 ```
 
-Confere se o índice está em dia com os fontes e com a versão, o schema do
-banco e as regras do Rastro. Serve para CI e para um agente saber se pode confiar no índice.
+Confere se o índice está em dia com os fontes, com os CSVs do dicionário
+(se houver) e com a versão, o schema do banco e as regras do Rastro. Serve para CI e para um agente saber se pode confiar no índice.
 
 | Código | Significado |
 |---|---|

@@ -54,8 +54,13 @@ impl Freshness {
 /// (não cria arquivo).
 pub fn open(dir: &Path) -> Result<Connection> {
     let conn = open_any(dir)?;
-    // Schema 0.1.0 não tem `files.id` (D-012 T4): consulta falharia com erro de SQL.
-    if conn.prepare("SELECT id FROM files LIMIT 0").is_err() {
+    // Schema 0.1.0 não tem `files.id` (D-012 T4) nem `dict_attrs` (D-008): consulta
+    // falharia com erro de SQL.
+    if conn.prepare("SELECT id FROM files LIMIT 0").is_err()
+        || conn
+            .prepare("SELECT symbol FROM dict_attrs LIMIT 0")
+            .is_err()
+    {
         let d = dir.display();
         return Err(format!("índice de versão anterior em {d}: rode `rastro index {d}`").into());
     }
@@ -102,6 +107,8 @@ pub fn brief(conn: &Connection, symbol: &str) -> Result<String> {
     let s = match found.len() {
         0 => return external(conn, symbol),
         1 => found.remove(0),
+        // Uma linha da SX6 por filial: brief único do parâmetro, sem lista de candidatas.
+        _ if found.iter().all(|c| c.kind == "sx6") => return param_brief(conn, &found),
         n => {
             let mut out =
                 format!("# {symbol}: {n} candidatas\n\nUse a chave para escolher uma.\n\n");
@@ -113,6 +120,9 @@ pub fn brief(conn: &Connection, symbol: &str) -> Result<String> {
         }
     };
 
+    if s.file.starts_with("dict:") {
+        return dict_brief(conn, &s);
+    }
     let mut out = format!(
         "# {}\n\n- tipo: {}\n- arquivo: {}\n- linhas: {}-{}\n",
         s.key, s.kind, s.file, s.line, s.end_line
@@ -122,13 +132,25 @@ pub fn brief(conn: &Connection, symbol: &str) -> Result<String> {
         "SELECT coalesce(s.key, '-'), f.path, e.line FROM edges e
          JOIN files f ON f.id = e.file LEFT JOIN symbols s ON s.id = e.src
          WHERE e.dst = ?1 AND e.kind IN ('call', 'execauto')
-         ORDER BY f.path, e.line",
+         ORDER BY f.path NOT LIKE 'dict:%', f.path, e.line",
         params![s.key],
     )?;
     section(
         &mut out,
         "Chamado por",
         callers.iter().map(|(k, f, l)| format!("`{k}` ({f}:{l})")),
+    );
+    let menu = rows(
+        conn,
+        "SELECT s.key, f.path, e.line FROM edges e
+         JOIN files f ON f.id = e.file JOIN symbols s ON s.id = e.src
+         WHERE e.dst = ?1 AND e.kind = 'menu' ORDER BY f.path, e.line",
+        params![s.key.to_uppercase()],
+    )?;
+    section(
+        &mut out,
+        "Menu",
+        menu.iter().map(|(k, f, l)| format!("`{k}` ({f}:{l})")),
     );
     let used = rows(
         conn,
@@ -183,19 +205,20 @@ pub fn brief(conn: &Connection, symbol: &str) -> Result<String> {
 fn external(conn: &Connection, symbol: &str) -> Result<String> {
     // As regras gravam `edges.dst` em maiúsculas: igualdade exata usa o índice `edges_dst`.
     let dst = symbol.to_uppercase();
-    let edges = rows(
-        conn,
-        "SELECT e.kind, printf('`%s` (%s:%d)', coalesce(s.key, '-'), f.path, e.line), e.line
-         FROM edges e JOIN files f ON f.id = e.file LEFT JOIN symbols s ON s.id = e.src
-         WHERE e.dst = ?1 ORDER BY f.path, e.line",
-        params![dst],
-    )?;
+    let edges = incoming(conn, &dst)?;
     if edges.is_empty() {
         return Err(Box::new(NotFound(symbol.to_string())));
     }
     let mut out = format!("# {dst}: externo (não definido nos fontes indexados)\n");
+    usage(&mut out, edges);
+    Ok(cap(out))
+}
+
+/// Seções de uso a partir das arestas `(kind, item, linha)` que chegam num nome.
+fn usage(out: &mut String, edges: Vec<(String, String, i64)>) {
     let title = |k: &str| match k {
         "call" | "execauto" => "Chamado por".to_string(),
+        "menu" => "Menu".to_string(),
         other => format!("Usado por ({other})"),
     };
     let mut by_title: Vec<(String, Vec<String>)> = vec![];
@@ -211,8 +234,141 @@ fn external(conn: &Connection, symbol: &str) -> Result<String> {
     for (t, mut items) in by_title {
         // `call` e `execauto` na mesma linha viram um item só.
         items.dedup();
-        section(&mut out, &t, items.into_iter());
+        section(out, &t, items.into_iter());
     }
+}
+
+/// Arestas que chegam em `dst`, já no formato de item do brief.
+fn incoming(conn: &Connection, dst: &str) -> Result<Vec<(String, String, i64)>> {
+    rows(
+        conn,
+        "SELECT e.kind, printf('`%s` (%s:%d)', coalesce(s.key, '-'), f.path, e.line), e.line
+         FROM edges e JOIN files f ON f.id = e.file LEFT JOIN symbols s ON s.id = e.src
+         WHERE e.dst = ?1 ORDER BY f.path NOT LIKE 'dict:%', f.path, e.line",
+        params![dst],
+    )
+}
+
+/// Brief de símbolo do dicionário (D-008): atributos do CSV, índices, campos, gatilhos e
+/// relacionamentos ligados a ele, e o uso nos fontes.
+fn dict_brief(conn: &Connection, s: &Sym) -> Result<String> {
+    let what = match s.kind.as_str() {
+        "sx2" => "tabela (SX2)",
+        "sx3" => "campo (SX3)",
+        "six" => "índice (SIX)",
+        "sx6" => "parâmetro (SX6)",
+        "sx7" => "gatilho (SX7)",
+        "sx9" => "relacionamento (SX9)",
+        "menu" => "item de menu",
+        _ => "expressão do dicionário",
+    };
+    let mut out = format!(
+        "# {}\n\n- tipo: {what}\n- origem: {}:{}\n",
+        s.key, s.file, s.line
+    );
+    let mut st = conn.prepare("SELECT k, v FROM dict_attrs WHERE symbol = ?1 ORDER BY rowid")?;
+    let attrs: Vec<(String, String)> = st
+        .query_map([s.id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (k, v) in attrs {
+        let _ = writeln!(out, "- {k}: {}", short(v));
+    }
+    let list = |sql: &str| rows(conn, sql, params![s.key]);
+    let item = |(k, v, _): &(String, String, i64)| format!("`{k}`: {v}");
+    match s.kind.as_str() {
+        "sx2" => {
+            let n: i64 = conn.query_row(
+                "SELECT count(*) FROM symbols WHERE kind = 'sx3' AND scope = ?1",
+                [&s.key],
+                |r| r.get(0),
+            )?;
+            let _ = writeln!(out, "- campos (SX3): {n}");
+            let idx = list(
+                "SELECT s.key, coalesce(a.v, ''), s.line FROM symbols s
+                 LEFT JOIN dict_attrs a ON a.symbol = s.id AND a.k = 'CHAVE'
+                 WHERE s.kind = 'six' AND s.name = ?1 ORDER BY s.key",
+            )?;
+            section(&mut out, "Índices", idx.iter().map(item));
+            let rel = list(
+                "SELECT s.key, coalesce(group_concat(a.k || '=' || a.v, ', '), ''), s.line
+                 FROM symbols s LEFT JOIN dict_attrs a ON a.symbol = s.id
+                   AND a.k IN ('X9_EXPDOM', 'X9_EXPCDOM')
+                 WHERE s.kind = 'sx9' AND (s.name = ?1 OR s.scope = ?1)
+                 GROUP BY s.id ORDER BY s.key",
+            )?;
+            section(&mut out, "Relacionamentos (SX9)", rel.iter().map(item));
+        }
+        "sx3" => {
+            let trig = list(
+                "SELECT s.key, coalesce(group_concat(a.k || '=' || a.v, ', '), ''), s.line
+                 FROM symbols s LEFT JOIN dict_attrs a ON a.symbol = s.id
+                   AND a.k IN ('X7_REGRA', 'X7_CDOMIN')
+                 WHERE s.kind = 'sx7' AND s.name = ?1 GROUP BY s.id ORDER BY s.key",
+            )?;
+            section(&mut out, "Gatilhos (SX7)", trig.iter().map(item));
+        }
+        _ => {}
+    }
+    if ["sx2", "sx3", "sx6"].contains(&s.kind.as_str()) {
+        // Os fontes citam o nome sem filial: `MV_X@01` é usado como `MV_X`.
+        let name = s.key.split('@').next().unwrap_or(&s.key).to_uppercase();
+        usage(&mut out, incoming(conn, &name)?);
+    }
+    Ok(cap(out))
+}
+
+/// Valor longo (expressão, descrição) é cortado: o brief não é cópia do dicionário.
+fn short(v: String) -> String {
+    let v = match v.char_indices().nth(120) {
+        Some((i, _)) => format!("{}…", &v[..i]),
+        None => v,
+    };
+    v.replace('\n', " ")
+}
+
+/// Parâmetro com uma linha por filial (`MV_X@01`, `MV_X@02`...): atributos da primeira
+/// linha e o conteúdo agrupado por valor.
+fn param_brief(conn: &Connection, found: &[Sym]) -> Result<String> {
+    let first = &found[0];
+    let name = first
+        .key
+        .split('@')
+        .next()
+        .unwrap_or(&first.key)
+        .to_uppercase();
+    let mut out = format!(
+        "# {name}\n\n- tipo: parâmetro (SX6)\n- origem: {}\n- linhas: {} (uma por filial; \
+         use `{name}@<filial>` para ver uma)\n",
+        first.file,
+        found.len()
+    );
+    let attrs = rows(
+        conn,
+        "SELECT k, v, 0 FROM dict_attrs
+         WHERE symbol = ?1 AND k IN ('X6_TIPO', 'X6_DESCRIC') ORDER BY rowid",
+        params![first.id],
+    )?;
+    for (k, v, _) in attrs {
+        let _ = writeln!(out, "- {k}: {}", short(v));
+    }
+    let by_value = rows(
+        conn,
+        "SELECT coalesce(c.v, ''), group_concat(
+                  CASE WHEN instr(s.key, '@') > 0 THEN substr(s.key, instr(s.key, '@') + 1)
+                       ELSE '(sem filial)' END, ', '), count(*)
+         FROM symbols s LEFT JOIN dict_attrs c ON c.symbol = s.id AND c.k = 'X6_CONTEUD'
+         WHERE s.kind = 'sx6' AND s.name = ?1 COLLATE NOCASE
+         GROUP BY 1 ORDER BY 3 DESC, 1",
+        params![name],
+    )?;
+    section(
+        &mut out,
+        "Conteúdo por filial",
+        by_value
+            .into_iter()
+            .map(|(v, fils, n)| format!("`{}` em {n}: {}", short(v), short(fils))),
+    );
+    usage(&mut out, incoming(conn, &name)?);
     Ok(cap(out))
 }
 
@@ -329,6 +485,20 @@ pub fn fresh(dir: &Path) -> Result<Freshness> {
     crate::sources(dir, &mut list);
     for (path, _) in list {
         let rel = crate::rel(dir, &path);
+        let hash = crate::hash(&std::fs::read(&path)?);
+        match known.remove(&rel) {
+            None => f.added.push(rel),
+            Some(h) if h != hash => f.changed.push(rel),
+            Some(_) => {}
+        }
+    }
+    let dict: Option<String> = conn
+        .query_row("SELECT v FROM meta WHERE k = 'dict'", [], |r| r.get(0))
+        .ok();
+    for (_, path, rel) in dict
+        .map(|d| crate::dict::list(Path::new(&d)))
+        .unwrap_or_default()
+    {
         let hash = crate::hash(&std::fs::read(&path)?);
         match known.remove(&rel) {
             None => f.added.push(rel),

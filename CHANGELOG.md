@@ -3,6 +3,22 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não publicado]
+
+### Adicionado
+
+- `rastro index <dir> --dict <pasta>`: lê o dicionário SX (SX2, SX3, SIX, SX6,
+  SX7, SX9) e o menu em CSV. O `brief` de tabela, campo e `MV_` mostra as
+  colunas do dicionário; função chamada em validação ou gatilho mostra a
+  origem em "Chamado por"; função do menu ganha a seção "Menu".
+- `docs/dicionario.md`: colunas aceitas e `SELECT` de exportação para Oracle,
+  SQL Server e PostgreSQL.
+
+### Alterado
+
+- `rastro verify --fresh` também confere os CSVs do dicionário.
+- O schema do índice mudou: o próximo `rastro index` recria o índice.
+
 ## [0.1.0] - 2026-11-30
 
 Primeira versão pública.
