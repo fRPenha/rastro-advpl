@@ -106,8 +106,9 @@ fn csv_alterado_deixa_indice_velho() {
 #[test]
 fn coluna_ausente_e_erro_com_arquivo_e_coluna() {
     let (src, dict) = setup("d_erro");
+    // Apaga antes de gravar: em FS sem distinção de caixa (macOS, Windows) é o mesmo arquivo.
+    std::fs::remove_file(dict.join("sx2.csv")).unwrap();
     std::fs::write(dict.join("SX2.CSV"), "X2_CHAVE;X2_MODO\nZZ1;C\n").unwrap();
-    std::fs::remove_file(dict.join("sx2.csv")).ok();
     let e = rastro_index::index_dict(&src, Some(&dict)).unwrap_err();
     assert!(e.is::<rastro_index::dict::DictError>());
     assert_eq!(
