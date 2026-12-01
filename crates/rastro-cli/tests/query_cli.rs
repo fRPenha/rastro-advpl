@@ -138,3 +138,44 @@ fn verify_fresh_exit_codes() {
     assert!(!sem.join(".rastro").exists());
     assert_eq!(rastro(&["verify", "--dir", d]).status.code(), Some(2));
 }
+
+#[test]
+fn dicionario_index_verify_e_coluna_ausente() {
+    let dir = copia("cli_dict", false);
+    let d = dir.to_str().unwrap();
+    let dict = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli_dict_csv");
+    let _ = std::fs::remove_dir_all(&dict);
+    std::fs::create_dir_all(&dict).unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/dict");
+    for e in std::fs::read_dir(src).unwrap() {
+        let p = e.unwrap().path();
+        std::fs::copy(&p, dict.join(p.file_name().unwrap())).unwrap();
+    }
+    let k = dict.to_str().unwrap();
+    let o = rastro(&["index", d, "--dict", k]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert!(out(&o).contains("sx3.csv 3"), "{}", out(&o));
+
+    let o = rastro(&["brief", "ZZ1_COD", "--dir", d]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert!(out(&o).contains("X3_VALID: U_RFXDIC01"), "{}", out(&o));
+
+    std::fs::write(dict.join("sx6.csv"), "X6_VAR;X6_TIPO\nMV_ZZTESTE;C\n").unwrap();
+    let o = rastro(&["verify", "--fresh", "--dir", d]);
+    assert_eq!(o.status.code(), Some(1), "{}", out(&o));
+    assert!(out(&o).contains("alterado: dict:sx6.csv"), "{}", out(&o));
+    assert_eq!(rastro(&["index", d]).status.code(), Some(0));
+    assert_eq!(
+        rastro(&["verify", "--fresh", "--dir", d]).status.code(),
+        Some(0)
+    );
+
+    std::fs::write(dict.join("sx6.csv"), "X6_TIPO\nC\n").unwrap();
+    let o = rastro(&["index", d]);
+    assert_eq!(o.status.code(), Some(2), "{}", out(&o));
+    assert!(
+        out(&o).contains("sx6.csv: coluna obrigatória ausente: X6_VAR"),
+        "{}",
+        out(&o)
+    );
+}

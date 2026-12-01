@@ -95,6 +95,10 @@ Se um usuário pedir para instalar ou usar o Rastro, siga estes passos.
 4. **Indexe:** `rastro index <dir>`. O índice fica em `<dir>/.rastro/`. Se a
    pasta for um repo git, sugira ao usuário incluir `.rastro/` no
    `.gitignore`. Avisos de colisão saem no stderr e não impedem o uso.
+   Opcional: se o usuário tiver o dicionário SX e o menu em CSV, indexe com
+   `rastro index <dir> --dict <pasta>`. O SQL para exportar os CSVs está em
+   [docs/dicionario.md](docs/dicionario.md). Não conecte no banco do usuário
+   por conta própria: peça a ele os CSVs.
 5. **Registre o servidor MCP** no cliente do usuário. No Claude Code:
 
    ```bash

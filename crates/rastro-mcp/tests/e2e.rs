@@ -159,3 +159,18 @@ async fn brief_e_search_iguais_ao_cli() {
     assert_eq!(text(&r).lines().count(), 1);
     c.cancel().await.unwrap();
 }
+
+#[tokio::test]
+async fn brief_do_dicionario_igual_ao_cli() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/dict");
+    let db = indexed("mcp_dict");
+    let dir = db.parent().unwrap().parent().unwrap();
+    rastro_index::index_dict(dir, Some(&root)).unwrap();
+    let want =
+        rastro_index::query::brief(&rastro_index::query::open(dir).unwrap(), "ZZ1_COD").unwrap();
+    assert!(want.contains("X3_VALID"), "{want}");
+    let c = client(&db).await;
+    let r = call(&c, "brief", serde_json::json!({"symbol": "ZZ1_COD"})).await;
+    assert_eq!(text(&r), want);
+    c.cancel().await.unwrap();
+}

@@ -7,7 +7,7 @@ mod verify;
 use std::collections::HashMap;
 
 const USO: &str = "uso:
-  rastro index <dir>                               indexa os fontes em <dir>/.rastro/index.db
+  rastro index <dir> [--dict <dir>]                indexa os fontes (e o dicionário SX em CSV)
   rastro brief <símbolo> [--dir <dir>]             resumo Markdown de um símbolo
   rastro search <texto> [--dir <dir>] [--limit N]  busca texto nos fontes indexados
   rastro verify --fresh [--dir <dir>]              confere se o índice está em dia
