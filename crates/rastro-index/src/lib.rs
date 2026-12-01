@@ -1,0 +1,297 @@
+//! Índice SQLite (P11) em `<dir>/.rastro/index.db` (P13): símbolos com chave P10, arestas das
+//! regras (P9), FTS5 sobre chaves e literais, avisos de colisão nos 10 primeiros caracteres.
+
+use rastro_parser::FileIr;
+use rastro_parser::ir::{Encoding, FuncKind, Scope};
+use rastro_rules::Rules;
+use rusqlite::{Connection, params};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+pub mod query;
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// Extensões de fonte (as mesmas do `bench`).
+pub const EXTS: [&str; 6] = ["prw", "prx", "tlpp", "ch", "aph", "apw"];
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, hash TEXT NOT NULL,
+  encoding TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS symbols(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+  key TEXT NOT NULL, scope TEXT NOT NULL, file TEXT NOT NULL, line INTEGER NOT NULL, end_line INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS symbols_key ON symbols(key);
+CREATE INDEX IF NOT EXISTS symbols_file ON symbols(file);
+CREATE TABLE IF NOT EXISTS edges(src INTEGER, dst TEXT NOT NULL, kind TEXT NOT NULL,
+  file INTEGER NOT NULL, line INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, kind);
+CREATE INDEX IF NOT EXISTS edges_file ON edges(file);
+CREATE TABLE IF NOT EXISTS warnings(kind TEXT NOT NULL, prefix TEXT NOT NULL, keys TEXT NOT NULL);
+CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(text, kind UNINDEXED, file UNINDEXED, line UNINDEXED);
+";
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub new: usize,
+    pub changed: usize,
+    pub removed: usize,
+    pub unchanged: usize,
+    pub symbols: usize,
+    pub edges: usize,
+    /// Linhas gravadas no banco nesta execução (0 = nada regravado).
+    pub writes: u64,
+    /// `prefixo: chave1, chave2`.
+    pub warnings: Vec<String>,
+}
+
+/// Fontes sob `dir` em ordem estável, sem descer em `.rastro`.
+pub fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return eprintln!("aviso: diretório ilegível");
+    };
+    let mut entries: Vec<_> = rd.filter_map(std::result::Result::ok).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let Ok(ft) = e.file_type() else { continue };
+        let path = e.path();
+        if ft.is_dir() {
+            if e.file_name() != ".rastro" {
+                sources(&path, out);
+            }
+        } else if ft.is_file() {
+            let ext = path
+                .extension()
+                .and_then(|x| x.to_str())
+                .map(str::to_lowercase);
+            if let Some(ext) = ext.filter(|x| EXTS.contains(&x.as_str())) {
+                out.push((path, ext));
+            }
+        }
+    }
+}
+
+/// Regras base + `<dir>/.rastro/rules/*.toml`, e o texto de todas (entra no hash de config).
+fn load_rules(dir: &Path) -> Result<(Rules, String)> {
+    let mut rules = Rules::base();
+    let mut text = rastro_rules::BASE.to_string();
+    if let Ok(rd) = std::fs::read_dir(dir.join(".rastro/rules")) {
+        let mut files: Vec<_> = rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+            .collect();
+        files.sort();
+        for f in files {
+            let src = std::fs::read_to_string(&f)?;
+            let name = f.file_name().unwrap_or_default().to_string_lossy();
+            rules.extend(Rules::parse(&src).map_err(|e| format!("regra local {name}: {e}"))?);
+            text.push_str(&src);
+        }
+    }
+    Ok((rules, text))
+}
+
+/// Regras e hash de configuração (versão + schema + texto das regras): mudou, reindexa tudo.
+fn config(dir: &Path) -> Result<(Rules, String)> {
+    let (rules, text) = load_rules(dir)?;
+    let v = format!("{}\n{SCHEMA}\n{text}", env!("CARGO_PKG_VERSION"));
+    Ok((rules, hash(v.as_bytes())))
+}
+
+fn hash(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
+/// Caminho relativo a `dir`, com `/`: é a chave de `files.path`.
+fn rel(dir: &Path, path: &Path) -> String {
+    path.strip_prefix(dir)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+pub fn index(dir: &Path) -> Result<Report> {
+    let root = dir.join(".rastro");
+    std::fs::create_dir_all(&root)?;
+    let ignore = root.join(".gitignore");
+    if !ignore.exists() {
+        std::fs::write(&ignore, "*\n")?;
+    }
+    let (rules, config) = config(dir)?;
+
+    let mut conn = Connection::open(root.join("index.db"))?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.execute_batch(SCHEMA)?;
+    let before = conn.total_changes();
+    let tx = conn.transaction()?;
+
+    // Versão, schema ou regras mudaram: tabelas recriadas (schema antigo não migra) e tudo
+    // é reindexado.
+    let old_config: Option<String> = tx
+        .query_row("SELECT v FROM meta WHERE k = 'config'", [], |r| r.get(0))
+        .ok();
+    let rebuilt = old_config.as_deref() != Some(config.as_str());
+    if rebuilt {
+        for t in ["files", "symbols", "edges", "fts", "warnings"] {
+            tx.execute(&format!("DROP TABLE {t}"), [])?;
+        }
+        tx.execute_batch(SCHEMA)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta(k, v) VALUES ('config', ?1)",
+            [&config],
+        )?;
+    }
+
+    let mut known: HashMap<String, (i64, String)> = {
+        let mut st = tx.prepare("SELECT path, id, hash FROM files")?;
+        st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut rep = Report::default();
+    let mut list = vec![];
+    sources(dir, &mut list);
+    for (path, _) in list {
+        let rel = rel(dir, &path);
+        let raw = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(err) => {
+                eprintln!("aviso: leitura falhou ({err})");
+                continue;
+            }
+        };
+        let hash = hash(&raw);
+        match known.remove(&rel) {
+            None => rep.new += 1,
+            Some((_, old)) if old == hash => {
+                rep.unchanged += 1;
+                continue;
+            }
+            Some((id, _)) => {
+                rep.changed += 1;
+                forget(&tx, id, &rel)?;
+            }
+        }
+        store(&tx, &rel, &hash, &rastro_parser::parse_bytes(&raw), &rules)?;
+    }
+    for (rel, (id, _)) in &known {
+        rep.removed += 1;
+        forget(&tx, *id, rel)?;
+    }
+    if rep.new + rep.changed + rep.removed > 0 {
+        tx.execute("DELETE FROM warnings", [])?;
+        // Protheus guarda só 10 caracteres do nome compilado: `U_` conta.
+        tx.execute(
+            "INSERT INTO warnings(kind, prefix, keys)
+             SELECT 'colisao10', substr(key, 1, 10), group_concat(DISTINCT key)
+             FROM symbols WHERE scope = 'global' GROUP BY substr(key, 1, 10)
+             HAVING count(DISTINCT key) > 1",
+            [],
+        )?;
+    }
+    tx.commit()?;
+    rep.writes = conn.total_changes() - before;
+    if rebuilt && old_config.is_some() {
+        // Devolve ao disco as páginas do índice anterior.
+        conn.execute_batch("VACUUM")?;
+    }
+    let count = |t: &str| -> rusqlite::Result<i64> {
+        conn.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get(0))
+    };
+    rep.symbols = count("symbols")? as usize;
+    rep.edges = count("edges")? as usize;
+    let mut st = conn.prepare("SELECT prefix, keys FROM warnings ORDER BY prefix")?;
+    rep.warnings = st
+        .query_map([], |r| {
+            Ok(format!(
+                "{}: {}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?.replace(',', ", ")
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rep)
+}
+
+fn forget(tx: &Connection, id: i64, rel: &str) -> rusqlite::Result<()> {
+    for t in ["files WHERE id", "edges WHERE file", "fts WHERE file"] {
+        tx.execute(&format!("DELETE FROM {t} = ?1"), [id])?;
+    }
+    tx.execute("DELETE FROM symbols WHERE file = ?1", [rel])?;
+    Ok(())
+}
+
+/// Chave P10: `U_NOME` para User Function, `NOME@arquivo` para Static, `CLASSE:METODO` para
+/// método; o resto é o nome global.
+fn key_scope(name: &str, kind: FuncKind, scope: &Scope, rel: &str) -> (String, String) {
+    match (kind, scope) {
+        (_, Scope::Class(c)) => (format!("{c}:{name}"), format!("class:{c}")),
+        (FuncKind::Static, _) => (format!("{name}@{rel}"), format!("file:{rel}")),
+        (FuncKind::User, _) => (format!("U_{name}"), "global".into()),
+        _ => (name.to_string(), "global".into()),
+    }
+}
+
+fn store(tx: &Connection, rel: &str, hash: &str, ir: &FileIr, rules: &Rules) -> Result<()> {
+    let enc = match ir.encoding {
+        Encoding::Utf8 => "utf8",
+        Encoding::Cp1252 => "cp1252",
+    };
+    tx.execute(
+        "INSERT INTO files(path, hash, encoding) VALUES (?1, ?2, ?3)",
+        params![rel, hash, enc],
+    )?;
+    // `edges.file` e `fts.file` guardam `files.id`: o caminho repetido pesava ~1/3 do banco.
+    let fid = tx.last_insert_rowid();
+    let mut sym = tx.prepare_cached(
+        "INSERT INTO symbols(kind, name, key, scope, file, line, end_line)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
+    let mut fts =
+        tx.prepare_cached("INSERT INTO fts(text, kind, file, line) VALUES (?1, ?2, ?3, ?4)")?;
+    for c in &ir.classes {
+        sym.execute(params![
+            "class", c.name, c.name, "global", rel, c.line, c.end_line
+        ])?;
+        fts.execute(params![c.name, "symbol", fid, c.line])?;
+    }
+    let mut ids = Vec::with_capacity(ir.functions.len());
+    let mut statics = HashMap::new();
+    for f in &ir.functions {
+        let (key, scope) = key_scope(&f.name, f.kind, &f.scope, rel);
+        let kind = serde_kind(f.kind);
+        sym.execute(params![kind, f.name, key, scope, rel, f.line, f.end_line])?;
+        ids.push(tx.last_insert_rowid());
+        fts.execute(params![key, "symbol", fid, f.line])?;
+        if f.kind == FuncKind::Static {
+            statics.insert(f.name.as_str(), key);
+        }
+    }
+    for s in &ir.strings {
+        fts.execute(params![s.value, "string", fid, s.line])?;
+    }
+    let mut edge = tx.prepare_cached(
+        "INSERT INTO edges(src, dst, kind, file, line) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for e in rules.apply(ir) {
+        // FR-008: Static do mesmo arquivo antes do global.
+        let dst = match statics.get(e.dst.as_str()) {
+            Some(k) if e.kind == "call" || e.kind == "execauto" => k.as_str(),
+            _ => e.dst.as_str(),
+        };
+        let src = e.src.map(|i| ids[i]);
+        edge.execute(params![src, dst, e.kind, fid, e.line])?;
+    }
+    Ok(())
+}
+
+fn serde_kind(k: FuncKind) -> &'static str {
+    match k {
+        FuncKind::Function => "function",
+        FuncKind::Static => "static",
+        FuncKind::User => "user",
+        FuncKind::Main => "main",
+        FuncKind::Method => "method",
+        FuncKind::WsMethod => "ws_method",
+    }
+}

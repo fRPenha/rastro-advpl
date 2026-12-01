@@ -1,0 +1,17 @@
+[package]
+name = "rastro-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "rastro"
+path = "src/main.rs"
+
+[dependencies]
+rastro-index = { version = "0.1.0", path = "../rastro-index" }
+rastro-mcp = { path = "../rastro-mcp" }
+rastro-parser = { path = "../rastro-parser" }
+regex = "1"
+serde_json = "1"

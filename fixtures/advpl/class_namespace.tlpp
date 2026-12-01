@@ -1,0 +1,22 @@
+// rastro-fixture: synthetic
+// Caso: classe TLPP com namespace e método chamado de fora.
+#include "tlpp-core.th"
+
+namespace rastro.fixture.vendas
+
+class RfxPedido
+    public data cNumero as character
+    public method new() constructor
+    public method total() as numeric
+endclass
+
+method new() class RfxPedido
+    ::cNumero := "000001"
+return self
+
+method total() class RfxPedido
+return 0
+
+user function rfxTlpp01()
+    local oPed := rastro.fixture.vendas.RfxPedido():new()
+return oPed:total()

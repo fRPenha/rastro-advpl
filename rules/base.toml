@@ -1,0 +1,41 @@
+# Regras base do Rastro (D-004, FR-007). Embutidas no binário.
+# match: call | field | literal. Nomes em maiúsculas; o target passa por upper().
+# Placeholders: {arg} (literal do argumento `arg`), {name}, {alias}, {field}, {value}.
+# Chamada que casa alguma regra não gera a aresta `call` padrão (FR-008).
+
+# ExecBlock("X") com literal já chega da IR como chamada a U_X.
+[[rule]]
+id = "existblock"
+match = "call"
+name = ["EXISTBLOCK"]
+arg = 0
+edge = "call"
+target = "U_{arg}"
+
+[[rule]]
+id = "retsqlname"
+match = "call"
+name = ["RETSQLNAME"]
+arg = 0
+edge = "table"
+target = "{arg}"
+
+[[rule]]
+id = "alias-tabela"
+match = "field"
+edge = "table"
+target = "{alias}"
+
+[[rule]]
+id = "alias-campo"
+match = "field"
+edge = "field"
+target = "{field}"
+
+[[rule]]
+id = "parametro"
+match = "call"
+name = ["SUPERGETMV", "GETMV", "GETNEWPAR"]
+arg = 0
+edge = "param"
+target = "{arg}"

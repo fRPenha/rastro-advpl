@@ -1,0 +1,79 @@
+mod bench;
+mod brief;
+mod index;
+mod search;
+mod verify;
+
+use std::collections::HashMap;
+
+const USO: &str = "uso:
+  rastro index <dir>                               indexa os fontes em <dir>/.rastro/index.db
+  rastro brief <símbolo> [--dir <dir>]             resumo Markdown de um símbolo
+  rastro search <texto> [--dir <dir>] [--limit N]  busca texto nos fontes indexados
+  rastro verify --fresh [--dir <dir>]              confere se o índice está em dia
+  rastro mcp [--dir <dir>]                         servidor MCP por stdio
+  rastro bench <dir> [--out <dir>] [--list-failures]  mede o parser num diretório
+  rastro --version | --help";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--version" | "-V") => println!("rastro {}", env!("CARGO_PKG_VERSION")),
+        Some("bench") => std::process::exit(bench::run(&args[1..])),
+        Some("index") => std::process::exit(index::run(&args[1..])),
+        Some("brief") => std::process::exit(brief::run(&args[1..])),
+        Some("search") => std::process::exit(search::run(&args[1..])),
+        Some("verify") => std::process::exit(verify::run(&args[1..])),
+        Some("mcp") => std::process::exit(mcp(&args[1..])),
+        Some("--help" | "-h") => println!("{USO}"),
+        _ => {
+            eprintln!("{USO}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Posicionais e flags: `valued` levam valor, `bools` não. Flag desconhecida ou sem valor: `None`.
+fn opts<'a>(
+    args: &'a [String],
+    valued: &[&str],
+    bools: &[&str],
+) -> Option<(Vec<&'a str>, HashMap<&'a str, &'a str>)> {
+    let (mut pos, mut map) = (vec![], HashMap::new());
+    let mut it = args.iter().map(String::as_str);
+    while let Some(a) = it.next() {
+        if valued.contains(&a) {
+            map.insert(a, it.next()?);
+        } else if bools.contains(&a) {
+            map.insert(a, "");
+        } else if a.starts_with("--") {
+            return None;
+        } else {
+            pos.push(a);
+        }
+    }
+    Some((pos, map))
+}
+
+/// `rastro mcp [--dir <dir>]`: servidor MCP por stdio (D-006).
+fn mcp(args: &[String]) -> i32 {
+    match opts(args, &["--dir"], &[]) {
+        Some((pos, o)) if pos.is_empty() => {
+            let dir = std::path::Path::new(o.get("--dir").unwrap_or(&"."));
+            rastro_mcp::serve(&dir.join(".rastro/index.db"))
+        }
+        _ => uso("rastro mcp [--dir <dir>]"),
+    }
+}
+
+/// Uso errado: exit 2.
+fn uso(msg: &str) -> i32 {
+    eprintln!("uso: {msg}");
+    2
+}
+
+/// Índice ausente ou erro de banco: exit 2 (FR-006).
+fn erro(e: impl std::fmt::Display) -> i32 {
+    eprintln!("erro: {e}");
+    2
+}

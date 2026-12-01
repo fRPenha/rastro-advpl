@@ -1,0 +1,161 @@
+//! Cliente MCP em memória contra o servidor sobre as fixtures sintéticas indexadas.
+
+use rmcp::ServiceExt;
+use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::service::{RoleClient, RunningService};
+use std::path::{Path, PathBuf};
+
+/// Copia `fixtures/advpl` para um diretório próprio do teste e indexa.
+fn indexed(name: &str) -> PathBuf {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/advpl");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for e in std::fs::read_dir(src).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_file() {
+            std::fs::copy(&p, dir.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    rastro_index::index(&dir).unwrap();
+    dir.join(".rastro/index.db")
+}
+
+async fn client(db: &Path) -> RunningService<RoleClient, ()> {
+    let (s, c) = tokio::io::duplex(1 << 16);
+    let server = rastro_mcp::Server::open(db).unwrap();
+    tokio::spawn(async move { server.serve(s).await.unwrap().waiting().await });
+    ().serve(c).await.unwrap()
+}
+
+async fn call(
+    c: &RunningService<RoleClient, ()>,
+    tool: &str,
+    args: serde_json::Value,
+) -> CallToolResult {
+    let serde_json::Value::Object(args) = args else {
+        unreachable!()
+    };
+    c.call_tool(CallToolRequestParams::new(tool.to_string()).with_arguments(args))
+        .await
+        .unwrap()
+}
+
+fn text(r: &CallToolResult) -> String {
+    r.content
+        .iter()
+        .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+        .collect()
+}
+
+#[tokio::test]
+async fn lista_as_ferramentas_com_schema_na_query() {
+    let db = indexed("mcp_list");
+    let c = client(&db).await;
+    let tools = c.list_all_tools().await.unwrap();
+    let mut names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
+    names.sort();
+    assert_eq!(names, ["brief", "query", "search"]);
+    let q = tools.iter().find(|t| t.name == "query").unwrap();
+    let desc = q.description.as_deref().unwrap();
+    assert!(desc.contains("CREATE TABLE symbols"), "{desc}");
+    assert!(desc.contains("CREATE TABLE edges"), "{desc}");
+    assert!(!desc.contains("fts_data"), "{desc}");
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn query_conta_e_corta() {
+    let db = indexed("mcp_query");
+    let want: i64 = rusqlite::Connection::open(&db)
+        .unwrap()
+        .query_row("SELECT count(*) FROM symbols", [], |r| r.get(0))
+        .unwrap();
+    let c = client(&db).await;
+    let r = call(
+        &c,
+        "query",
+        serde_json::json!({"sql": "SELECT count(*) FROM symbols"}),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true));
+    assert_eq!(text(&r), format!("count(*)\n{want}"));
+
+    let r = call(
+        &c,
+        "query",
+        serde_json::json!({"sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 500) SELECT i FROM n"}),
+    )
+    .await;
+    let t = text(&r);
+    assert_eq!(t.lines().count(), 1 + 200 + 1, "{t}");
+    assert!(t.ends_with("… cortado em 200 linhas"), "{t}");
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn escrita_volta_erro_e_banco_fica_igual() {
+    let db = indexed("mcp_write");
+    let before = std::fs::read(&db).unwrap();
+    let attach = db.with_file_name("anexo.db");
+    let attach_sql = format!("ATTACH DATABASE '{}' AS anexo", attach.display());
+    let c = client(&db).await;
+    for sql in [
+        attach_sql.as_str(),
+        "INSERT INTO symbols(kind, name, key, scope, file, line, end_line) VALUES ('x','x','x','x','x',1,1)",
+        "DROP TABLE symbols",
+        "DELETE FROM edges",
+        "PRAGMA query_only = OFF",
+        "CREATE TABLE t(x)",
+    ] {
+        let r = call(&c, "query", serde_json::json!({"sql": sql})).await;
+        // `PRAGMA query_only = OFF` passa, mas a conexão segue só leitura pela flag de abertura.
+        if !sql.starts_with("PRAGMA") {
+            assert_eq!(r.is_error, Some(true), "{sql}: {}", text(&r));
+        }
+    }
+    let r = call(
+        &c,
+        "query",
+        serde_json::json!({"sql": "SELECT count(*) FROM symbols"}),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true), "servidor parou de responder");
+    c.cancel().await.unwrap();
+    assert!(std::fs::read(&db).unwrap() == before, "index.db mudou");
+    assert!(!attach.exists(), "ATTACH criou arquivo");
+}
+
+#[tokio::test]
+async fn brief_e_search_iguais_ao_cli() {
+    let db = indexed("mcp_brief");
+    let conn = rastro_index::query::open(db.parent().unwrap().parent().unwrap()).unwrap();
+    let want = rastro_index::query::brief(&conn, "U_RFXPEX01").unwrap();
+    let c = client(&db).await;
+    let r = call(&c, "brief", serde_json::json!({"symbol": "U_RFXPEX01"})).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert_eq!(text(&r), want);
+
+    let want = rastro_index::query::brief(&conn, "MATA410").unwrap();
+    assert!(want.contains("externo"), "{want}");
+    let r = call(&c, "brief", serde_json::json!({"symbol": "MATA410"})).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert_eq!(text(&r), want);
+
+    let r = call(&c, "brief", serde_json::json!({"symbol": "NAO_EXISTE"})).await;
+    assert_eq!(r.is_error, Some(true));
+
+    let r = call(&c, "search", serde_json::json!({"text": "MV_RFXDIAS"})).await;
+    let t = text(&r);
+    assert!(t.contains("MV_RFXDIAS"), "{t}");
+    assert!(t.lines().all(|l| l.contains(".prw:")), "{t}");
+
+    let r = call(
+        &c,
+        "search",
+        serde_json::json!({"text": "MV_RFXDIAS", "limit": 1}),
+    )
+    .await;
+    assert_eq!(text(&r).lines().count(), 1);
+    c.cancel().await.unwrap();
+}
