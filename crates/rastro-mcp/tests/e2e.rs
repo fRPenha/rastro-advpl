@@ -55,7 +55,7 @@ async fn lista_as_ferramentas_com_schema_na_query() {
     let tools = c.list_all_tools().await.unwrap();
     let mut names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
     names.sort();
-    assert_eq!(names, ["brief", "query", "search"]);
+    assert_eq!(names, ["brief", "dead_code", "query", "search"]);
     let q = tools.iter().find(|t| t.name == "query").unwrap();
     let desc = q.description.as_deref().unwrap();
     assert!(desc.contains("CREATE TABLE symbols"), "{desc}");
@@ -172,5 +172,38 @@ async fn brief_do_dicionario_igual_ao_cli() {
     let c = client(&db).await;
     let r = call(&c, "brief", serde_json::json!({"symbol": "ZZ1_COD"})).await;
     assert_eq!(text(&r), want);
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn dead_code_igual_ao_cli() {
+    let db = indexed("mcp_dead");
+    let dir = db.parent().unwrap().parent().unwrap();
+    let conn = rastro_index::query::open(dir).unwrap();
+    let d = rastro_index::dead::dead(&conn, dir).unwrap();
+    let c = client(&db).await;
+    let r = call(&c, "dead_code", serde_json::json!({})).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert_eq!(
+        text(&r),
+        rastro_index::dead::text(&d, rastro_index::dead::Nivel::Baixo)
+    );
+    let r = call(&c, "dead_code", serde_json::json!({"nivel": "alto"})).await;
+    assert_eq!(
+        text(&r),
+        rastro_index::dead::text(&d, rastro_index::dead::Nivel::Alto)
+    );
+    assert!(!text(&r).contains("## Baixo"));
+    let r = c
+        .call_tool(
+            CallToolRequestParams::new("dead_code").with_arguments(
+                serde_json::json!({"nivel": "x"})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await;
+    assert!(r.is_err(), "{r:?}");
     c.cancel().await.unwrap();
 }

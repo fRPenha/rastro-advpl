@@ -9,7 +9,7 @@ lista no stderr e sai com código 2.
 ## rastro index
 
 ```
-rastro index <dir> [--dict <pasta>]
+rastro index <dir> [--dict <pasta>] [--uso <arquivo.jsonl>]
 ```
 
 Lê os fontes ADVPL/TLPP de `<dir>` (`.prw .prx .tlpp .ch .aph .apw`) e grava o
@@ -66,6 +66,12 @@ dicionário: menu.csv 1, six.csv 1, sx2.csv 1, sx3.csv 3, sx6.csv 1, sx7.csv 1, 
 
 O caminho fica gravado no índice: o próximo `rastro index <dir>` relê a mesma
 pasta. CSV sem coluna obrigatória sai com código 2 e cita o arquivo e a coluna.
+
+`--uso <arquivo.jsonl>` lê o log de uso real das rotinas
+([dead-code.md](dead-code.md)). O stdout ganha a linha `uso: N execuções`.
+Linha inválida vira aviso no stderr, com o número da linha. O caminho também
+fica gravado no índice. Arquivo inexistente sai com código 1, como a pasta do
+`--dict`.
 
 ## rastro brief
 
@@ -271,6 +277,39 @@ diferentes dão a linha "config: versão, schema ou regras mudaram desde o
 index". Tudo termina com a linha
 "índice desatualizado: rode \`rastro index <dir>\`".
 
+## rastro dead-code
+
+```
+rastro dead-code <dir> [--nivel alto|medio|baixo] [--json]
+```
+
+Lista User Functions e Static Functions sem chamador, agrupadas por nível
+(alto, médio, baixo), com `arquivo:linha` e motivo. Níveis, pontos de
+entrada e log de uso: [dead-code.md](dead-code.md). Não altera nenhum fonte.
+
+| Código | Significado |
+|---|---|
+| 0 | lista gerada, com ou sem candidatos |
+| 2 | uso errado, índice ausente ou erro de banco |
+
+```bash
+rastro dead-code fixtures/advpl --nivel alto
+```
+
+```
+# Código morto: 1 candidato(s)
+
+## Alto
+
+- `FNUNCACHAMADA@static_function.prw` (static_function.prw:11): sem chamador em fontes; dicionário e menu não indexados
+
+Com uso real: 0
+Excluídos por padrão de entrada: 0
+Fontes com chamada dinâmica: 1
+```
+
+`--json` troca o Markdown por uma linha JSON por candidato.
+
 ## rastro mcp
 
 ```
@@ -286,6 +325,7 @@ Ferramentas:
 |---|---|---|
 | `brief` | `symbol` | o mesmo Markdown do `rastro brief` |
 | `search` | `text`, `limit` (opcional) | as mesmas linhas do `rastro search` |
+| `dead_code` | `nivel` (opcional) | o mesmo Markdown do `rastro dead-code` |
 | `query` | `sql` | resultado de um `SELECT` no índice (SQLite), até 200 linhas separadas por TAB; escrita volta erro. A descrição da ferramenta traz o schema |
 
 Para ligar no Claude Code:

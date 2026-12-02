@@ -64,6 +64,9 @@ pub enum CallKind {
     ExecBlock,
     /// `Do X [With ...]`.
     Do,
+    /// Nome só em tempo de execução: macro `&` ou `ExecBlock`/`ExistBlock` com nome em
+    /// variável. `name` é `U_*` quando o alvo é User Function, senão `*`.
+    Dynamic,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

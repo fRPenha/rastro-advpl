@@ -13,10 +13,21 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
   origem em "Chamado por"; função do menu ganha a seção "Menu".
 - `docs/dicionario.md`: colunas aceitas e `SELECT` de exportação para Oracle,
   SQL Server e PostgreSQL.
+- `rastro dead-code <dir>`: User Functions e Static Functions sem chamador,
+  com nível (alto, médio, baixo) e motivo. `--nivel` filtra; `--json` gera
+  uma linha por candidato. Ferramenta MCP `dead_code` com o mesmo texto.
+- `rastro index <dir> --uso <arquivo.jsonl>`: log de uso real. Rotina com
+  execução sai da lista; sem execução em 90 dias ou mais de log, sobe para
+  alto.
+- `[[entrada]] padrao = "<glob>"` nas regras de `<dir>/.rastro/rules/`:
+  pontos de entrada que não são candidatos.
+- `docs/dead-code.md`: níveis, formato do JSONL e exportação do log do
+  appserver e do Graylog.
 
 ### Alterado
 
-- `rastro verify --fresh` também confere os CSVs do dicionário.
+- `rastro verify --fresh` também confere os CSVs do dicionário e o log de uso.
+- Item de menu sem `U_` liga à User Function de mesmo nome.
 - O schema do índice mudou: o próximo `rastro index` recria o índice.
 
 ## [0.1.0] - 2026-11-30

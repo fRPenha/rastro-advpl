@@ -47,6 +47,37 @@ pub struct Rule {
 struct RuleFile {
     #[serde(default)]
     rule: Vec<Rule>,
+    #[serde(default)]
+    entrada: Vec<Entrada>,
+}
+
+/// Ponto de entrada declarado (D-009): `[[entrada]] padrao = "MT*"`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entrada {
+    padrao: String,
+}
+
+/// Padrões `[[entrada]]` de um TOML de regra, em maiúsculas.
+pub fn entradas(src: &str) -> Result<Vec<String>, toml::de::Error> {
+    Ok(toml::from_str::<RuleFile>(src)?
+        .entrada
+        .into_iter()
+        .map(|e| e.padrao.to_uppercase())
+        .collect())
+}
+
+/// Glob só com `*` e `?`, sem diferença de caixa (`pat` já em maiúsculas).
+pub fn glob(pat: &str, name: &str) -> bool {
+    fn m(p: &[char], n: &[char]) -> bool {
+        match p.split_first() {
+            None => n.is_empty(),
+            Some(('*', rest)) => (0..=n.len()).any(|i| m(rest, &n[i..])),
+            Some((c, rest)) => n.first().is_some_and(|x| *c == '?' || x == c) && m(rest, &n[1..]),
+        }
+    }
+    let p: Vec<char> = pat.chars().collect();
+    m(&p, &name.to_uppercase().chars().collect::<Vec<_>>())
 }
 
 #[derive(Debug, Clone, Default)]
@@ -88,6 +119,10 @@ impl Rules {
             });
         };
         for c in &ir.calls {
+            if c.kind == CallKind::Dynamic {
+                push(c.caller, &c.name, &[], "dynamic", c.line);
+                continue;
+            }
             let mut hit = false;
             for r in self.on(Match::Call).filter(|r| r.name.contains(&c.name)) {
                 let arg = match r.arg.map(|i| c.args.get(i)) {
@@ -226,6 +261,22 @@ mod tests {
     }
 
     #[test]
+    fn chamada_dinamica() {
+        let src = "User Function A(cF)\nx := &cF.()\ny := &(\"U_\" + cF + \"()\")\nExecBlock(cF, .F.)\nExistBlock(\"PE1\")\nEval({|| B()})\nEval(bX)\nz := a && comentario\nReturn\n";
+        let e = edges(&Rules::base(), src);
+        let dynamic: Vec<_> = e.iter().filter(|(k, _)| k == "dynamic").collect();
+        assert_eq!(
+            dynamic,
+            [
+                &("dynamic".to_string(), "*".to_string()),
+                &("dynamic".to_string(), "U_*".to_string()),
+                &("dynamic".to_string(), "U_*".to_string()),
+            ],
+            "{e:?}"
+        );
+    }
+
+    #[test]
     fn regra_literal_com_prefixo() {
         let r = Rules::parse(
             "[[rule]]\nid = \"x\"\nmatch = \"literal\"\nprefix = \"mv_\"\nedge = \"param\"\ntarget = \"{value}\"\n",
@@ -243,5 +294,15 @@ mod tests {
             Rules::parse("[[rule]]\nid=\"x\"\nmatch=\"call\"\nedge=\"a\"\ntarget=\"b\"\nfoo=1\n")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn entrada_e_glob() {
+        let src = "[[entrada]]\npadrao = \"rfxpe*\"\n[[entrada]]\npadrao = \"MT?10\"\n";
+        assert_eq!(entradas(src).unwrap(), ["RFXPE*", "MT?10"]);
+        assert!(Rules::parse(src).unwrap().0.is_empty());
+        assert!(glob("RFXPE*", "rfxpe01") && glob("RFXPE*", "RFXPE"));
+        assert!(!glob("RFXPE*", "RFXP01") && glob("MT?10", "MTA10") && !glob("MT?10", "MT10"));
+        assert!(entradas("[[entrada]]\npadrao = \"X\"\nfoo = 1\n").is_err());
     }
 }
