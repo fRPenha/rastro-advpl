@@ -23,12 +23,19 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
   pontos de entrada que não são candidatos.
 - `docs/dead-code.md`: níveis, formato do JSONL e exportação do log do
   appserver e do Graylog.
+- `rastro doc <dir> <símbolo>`: documentação da função por LLM (Anthropic,
+  OpenRouter ou Ollama), com a chave do usuário. Opt-in por `RASTRO_LLM`.
+  O doc fica em cache no índice; mudar uma função invalida só o doc dela.
+  `--todos` conta frescos, velhos e ausentes; `--limite N` gera em lote.
+  Ferramenta MCP `doc` que só lê o cache.
+- `docs/doc.md`: provedores, variáveis, privacidade e cache.
 
 ### Alterado
 
 - `rastro verify --fresh` também confere os CSVs do dicionário e o log de uso.
 - Item de menu sem `U_` liga à User Function de mesmo nome.
 - O schema do índice mudou: o próximo `rastro index` recria o índice.
+- O índice ganhou a tabela `docs`. Reindexar não apaga os docs em cache.
 
 ## [0.1.0] - 2026-11-30
 

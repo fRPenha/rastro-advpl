@@ -310,6 +310,23 @@ Fontes com chamada dinâmica: 1
 
 `--json` troca o Markdown por uma linha JSON por candidato.
 
+## rastro doc
+
+```
+rastro doc <dir> <símbolo> [--forcar]
+rastro doc <dir> --todos [--limite N] [--forcar]
+```
+
+Documentação de uma função gerada por LLM, em cache no índice. Opt-in: sem
+`RASTRO_LLM`, nada é enviado e o comando sai com 1. Provedores, privacidade,
+cache e lote: [doc.md](doc.md). Não altera nenhum fonte.
+
+| Código | Significado |
+|---|---|
+| 0 | doc impresso ou lote concluído |
+| 1 | símbolo ausente ou ambíguo, sem `RASTRO_LLM`, ou erro do provedor |
+| 2 | uso errado, config inválida, índice ausente ou fonte alterado desde o índice |
+
 ## rastro mcp
 
 ```
@@ -326,6 +343,7 @@ Ferramentas:
 | `brief` | `symbol` | o mesmo Markdown do `rastro brief` |
 | `search` | `text`, `limit` (opcional) | as mesmas linhas do `rastro search` |
 | `dead_code` | `nivel` (opcional) | o mesmo Markdown do `rastro dead-code` |
+| `doc` | `symbol` | o doc em cache e o estado (fresco ou velho); sem cache, o comando que gera. Nunca chama o LLM |
 | `query` | `sql` | resultado de um `SELECT` no índice (SQLite), até 200 linhas separadas por TAB; escrita volta erro. A descrição da ferramenta traz o schema |
 
 Para ligar no Claude Code:

@@ -55,7 +55,7 @@ async fn lista_as_ferramentas_com_schema_na_query() {
     let tools = c.list_all_tools().await.unwrap();
     let mut names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
     names.sort();
-    assert_eq!(names, ["brief", "dead_code", "query", "search"]);
+    assert_eq!(names, ["brief", "dead_code", "doc", "query", "search"]);
     let q = tools.iter().find(|t| t.name == "query").unwrap();
     let desc = q.description.as_deref().unwrap();
     assert!(desc.contains("CREATE TABLE symbols"), "{desc}");
@@ -205,5 +205,31 @@ async fn dead_code_igual_ao_cli() {
         )
         .await;
     assert!(r.is_err(), "{r:?}");
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn doc_le_so_o_cache() {
+    let db = indexed("mcp_doc");
+    let dir = db.parent().unwrap().parent().unwrap();
+    let c = client(&db).await;
+    let r = call(
+        &c,
+        "doc",
+        serde_json::json!({"symbol": "FSOMA@static_function.prw"}),
+    )
+    .await;
+    assert!(text(&r).contains("sem doc em cache"), "{}", text(&r));
+    let conn = rastro_index::query::open(dir).unwrap();
+    let a = rastro_index::doc::alvo(&conn, dir, "FSOMA@static_function.prw").unwrap();
+    rastro_index::doc::gravar(dir, &a, "modelo-teste", "DOC DE TESTE").unwrap();
+    let r = call(
+        &c,
+        "doc",
+        serde_json::json!({"symbol": "FSOMA@static_function.prw"}),
+    )
+    .await;
+    let t = text(&r);
+    assert!(t.contains("(fresco)") && t.contains("DOC DE TESTE"), "{t}");
     c.cancel().await.unwrap();
 }

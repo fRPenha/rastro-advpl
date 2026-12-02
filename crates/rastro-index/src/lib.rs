@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub mod dead;
 pub mod dict;
+pub mod doc;
 pub mod query;
 pub mod uso;
 
@@ -35,6 +36,8 @@ CREATE TABLE IF NOT EXISTS dict_attrs(symbol INTEGER NOT NULL, k TEXT NOT NULL, 
 CREATE INDEX IF NOT EXISTS dict_attrs_symbol ON dict_attrs(symbol);
 CREATE TABLE IF NOT EXISTS usage(file INTEGER NOT NULL, rotina TEXT NOT NULL, fonte TEXT, data TEXT);
 CREATE INDEX IF NOT EXISTS usage_rotina ON usage(rotina);
+CREATE TABLE IF NOT EXISTS docs(key TEXT NOT NULL, file TEXT NOT NULL, hash TEXT NOT NULL,
+  modelo TEXT NOT NULL, texto TEXT NOT NULL, criado TEXT NOT NULL, PRIMARY KEY(key, file));
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(text, kind UNINDEXED, file UNINDEXED, line UNINDEXED);
 ";
 

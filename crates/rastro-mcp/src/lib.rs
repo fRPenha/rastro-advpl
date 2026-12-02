@@ -1,5 +1,5 @@
 //! Servidor MCP por stdio sobre `<dir>/.rastro/index.db` (P8): ferramentas `brief`, `search`,
-//! `query` e `dead_code` (D-009). A conexão é só leitura (D6-1); o servidor nunca escreve no índice (RB-004).
+//! `query`, `dead_code` (D-009) e `doc` (D-010, só lê o cache). A conexão é só leitura (D6-1); o servidor nunca escreve no índice (RB-004).
 
 use rastro_index::{dead, query};
 use rmcp::model::{
@@ -80,6 +80,7 @@ impl Server {
             search_tool(),
             query_tool(&schema(&conn)?),
             dead_tool(),
+            doc_tool(),
         ];
         let dir = db
             .parent()
@@ -112,6 +113,9 @@ impl Server {
                 query::search(&conn, text("text")?, limit)
                     .map(|hits| hits_text(&hits))
                     .map_err(|e| e.to_string())
+            }
+            "doc" => {
+                rastro_index::doc::ler(&conn, &self.dir, text("symbol")?).map_err(|e| e.to_string())
             }
             "query" => run_query(&conn, text("sql")?).map_err(|e| e.to_string()),
             "dead_code" => {
@@ -223,6 +227,22 @@ fn dead_tool() -> Tool {
         "Candidatos a código morto: User Function e Static Function sem chamador em fontes, \
          dicionário e menu. Cada um tem nível (alto, médio, baixo) e motivo. Rotina com execução \
          no log de uso (`rastro index --uso`) sai da lista. Markdown agrupado por nível.",
+        obj(input),
+    )
+    .with_annotations(ToolAnnotations::new().read_only(true))
+}
+
+fn doc_tool() -> Tool {
+    let input = json!({
+        "type": "object",
+        "properties": {"symbol": {"type": "string", "description": "Chave (U_NOME, NOME@arquivo, CLASSE:METODO) ou nome"}},
+        "required": ["symbol"],
+    });
+    Tool::new(
+        "doc",
+        "Documentação de uma função ou método, gerada por LLM e guardada no índice \
+         (`rastro doc`). Diz se está fresca ou velha (fonte mudou). Não chama o LLM: sem doc em \
+         cache, diz o comando que gera.",
         obj(input),
     )
     .with_annotations(ToolAnnotations::new().read_only(true))
