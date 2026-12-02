@@ -5,7 +5,8 @@ campos e parâmetros `MV_` cada função usa, e onde um texto aparece.
 Funciona pela linha de comando e como servidor MCP para agentes de IA.
 
 O índice é um arquivo SQLite em `<dir>/.rastro/index.db`. Nada sai da sua
-máquina.
+máquina. A única exceção é `rastro doc`, que é opt-in: só envia código ao
+LLM que você configurar ([docs/doc.md](docs/doc.md)).
 
 ## Instalação
 
@@ -44,6 +45,7 @@ rastro brief U_RFXUSR02 --dir fixtures/advpl
 rastro search MV_RFXDIAS --dir fixtures/advpl
 rastro verify --fresh --dir fixtures/advpl
 rastro dead-code fixtures/advpl
+rastro doc fixtures/advpl --todos
 ```
 
 `rastro brief U_RFXUSR02 --dir fixtures/advpl` imprime:
@@ -125,8 +127,13 @@ Ao responder perguntas sobre os fontes:
 - Use `dead_code` para candidatos a código morto. É lista para revisão
   humana, não ordem de apagar: leia o nível e o motivo
   ([docs/dead-code.md](docs/dead-code.md)).
+- Use `doc` para ler a documentação em cache de uma função. Ela não gera
+  doc: sem cache, diga ao usuário o comando `rastro doc` que a ferramenta
+  sugere ([docs/doc.md](docs/doc.md)).
 - Antes de confiar no índice, rode `rastro verify --fresh --dir <dir>`.
   Código 1 = desatualizado: rode `rastro index <dir>` de novo.
+- Não rode `rastro doc` nem configure `RASTRO_LLM` sem o usuário pedir: o
+  comando envia código ao provedor.
 - O Rastro roda só na máquina do usuário. Não envie fontes nem o
   `index.db` para serviço externo.
 
