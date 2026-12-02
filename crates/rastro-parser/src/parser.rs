@@ -431,6 +431,14 @@ impl Parser {
                     }
                     let name = upper(x.text);
                     let a = args(t, i + 1);
+                    // Codeblock literal no 1º argumento já é extraído; `Eval` com variável roda
+                    // um bloco criado em outro lugar (literal ou `&`), então não conta.
+                    let named = t.get(i + 2).is_some_and(|a| {
+                        !matches!(a.kind, Kind::Str | Kind::LBrace | Kind::RParen)
+                    });
+                    if matches!(name.as_str(), "EXECBLOCK" | "EXISTBLOCK") && named {
+                        self.call("U_*".into(), CallKind::Dynamic, x.line, vec![]);
+                    }
                     if matches!(prev, Some(":" | "::")) {
                         self.call(name, CallKind::Method, x.line, a);
                     } else if name == "EXECBLOCK"
@@ -444,6 +452,18 @@ impl Parser {
                         );
                     } else if !NOT_CALL.iter().any(|k| k.eq_ignore_ascii_case(x.text)) {
                         self.call(name, CallKind::Function, x.line, a);
+                    }
+                }
+                // Macro: `&cVar`, `&cVar.()`, `&(expr)`.
+                Kind::Op if x.text == "&" => {
+                    let next = t.get(i + 1).map(|n| n.kind);
+                    if matches!(next, Some(Kind::Ident | Kind::LParen)) {
+                        let user = next == Some(Kind::LParen)
+                            && t.get(i + 2).is_some_and(|s| {
+                                s.kind == Kind::Str && upper(s.text).starts_with("U_")
+                            });
+                        let name = if user { "U_*" } else { "*" };
+                        self.call(name.into(), CallKind::Dynamic, x.line, vec![]);
                     }
                 }
                 _ => {}

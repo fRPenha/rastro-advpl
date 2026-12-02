@@ -43,6 +43,7 @@ rastro index fixtures/advpl
 rastro brief U_RFXUSR02 --dir fixtures/advpl
 rastro search MV_RFXDIAS --dir fixtures/advpl
 rastro verify --fresh --dir fixtures/advpl
+rastro dead-code fixtures/advpl
 ```
 
 `rastro brief U_RFXUSR02 --dir fixtures/advpl` imprime:
@@ -121,6 +122,9 @@ Ao responder perguntas sobre os fontes:
 - Use `brief` para um símbolo (quem chama, o que chama, tabelas, campos,
   `MV_`), `search` para texto e `query` para SQL só leitura no índice. A
   descrição da `query` traz o schema.
+- Use `dead_code` para candidatos a código morto. É lista para revisão
+  humana, não ordem de apagar: leia o nível e o motivo
+  ([docs/dead-code.md](docs/dead-code.md)).
 - Antes de confiar no índice, rode `rastro verify --fresh --dir <dir>`.
   Código 1 = desatualizado: rode `rastro index <dir>` de novo.
 - O Rastro roda só na máquina do usuário. Não envie fontes nem o

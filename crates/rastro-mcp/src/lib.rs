@@ -1,7 +1,7 @@
-//! Servidor MCP por stdio sobre `<dir>/.rastro/index.db` (P8): ferramentas `brief`, `search` e
-//! `query`. A conexão é só leitura (D6-1); o servidor nunca escreve no índice (RB-004).
+//! Servidor MCP por stdio sobre `<dir>/.rastro/index.db` (P8): ferramentas `brief`, `search`,
+//! `query` e `dead_code` (D-009). A conexão é só leitura (D6-1); o servidor nunca escreve no índice (RB-004).
 
-use rastro_index::query;
+use rastro_index::{dead, query};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -12,7 +12,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Linhas máximas devolvidas pela `query` (FR-006).
@@ -20,6 +20,8 @@ pub const MAX_ROWS: usize = 200;
 
 pub struct Server {
     conn: Mutex<Connection>,
+    /// Projeto: pai de `.rastro`. O `dead_code` lê as regras dele.
+    dir: PathBuf,
     tools: Vec<Tool>,
 }
 
@@ -73,9 +75,20 @@ impl Server {
         conn.pragma_update(None, "query_only", true)?;
         // Índice de schema anterior (sem `files.id`) falha aqui, não na primeira consulta.
         conn.prepare("SELECT id FROM files LIMIT 0")?;
-        let tools = vec![brief_tool(), search_tool(), query_tool(&schema(&conn)?)];
+        let tools = vec![
+            brief_tool(),
+            search_tool(),
+            query_tool(&schema(&conn)?),
+            dead_tool(),
+        ];
+        let dir = db
+            .parent()
+            .and_then(Path::parent)
+            .unwrap_or(Path::new("."))
+            .to_path_buf();
         Ok(Self {
             conn: Mutex::new(conn),
+            dir,
             tools,
         })
     }
@@ -101,6 +114,17 @@ impl Server {
                     .map_err(|e| e.to_string())
             }
             "query" => run_query(&conn, text("sql")?).map_err(|e| e.to_string()),
+            "dead_code" => {
+                let min = match args.get("nivel") {
+                    None => dead::Nivel::Baixo,
+                    Some(v) => v.as_str().and_then(dead::Nivel::parse).ok_or_else(|| {
+                        ErrorData::invalid_params("`nivel` é alto, medio ou baixo", None)
+                    })?,
+                };
+                dead::dead(&conn, &self.dir)
+                    .map(|d| dead::text(&d, min))
+                    .map_err(|e| e.to_string())
+            }
             _ => {
                 return Err(ErrorData::invalid_params(
                     format!("ferramenta `{name}` não existe"),
@@ -184,6 +208,21 @@ fn search_tool() -> Tool {
         "Busca texto (FTS5) em chaves de símbolo e literais e, depois, chamadas cujo nome \
          começa com o texto (tipo `call`). Uma linha por achado: \
          `arquivo:linha  tipo  texto`.",
+        obj(input),
+    )
+    .with_annotations(ToolAnnotations::new().read_only(true))
+}
+
+fn dead_tool() -> Tool {
+    let input = json!({
+        "type": "object",
+        "properties": {"nivel": {"type": "string", "enum": ["alto", "medio", "baixo"], "description": "Nível mínimo de confiança (padrão baixo: todos)"}},
+    });
+    Tool::new(
+        "dead_code",
+        "Candidatos a código morto: User Function e Static Function sem chamador em fontes, \
+         dicionário e menu. Cada um tem nível (alto, médio, baixo) e motivo. Rotina com execução \
+         no log de uso (`rastro index --uso`) sai da lista. Markdown agrupado por nível.",
         obj(input),
     )
     .with_annotations(ToolAnnotations::new().read_only(true))

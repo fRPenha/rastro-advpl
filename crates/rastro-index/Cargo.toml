@@ -10,3 +10,4 @@ blake3 = "1.8.8"
 rastro-parser = { version = "0.1.0", path = "../rastro-parser" }
 rastro-rules = { version = "0.1.0", path = "../rastro-rules" }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde_json = "1"

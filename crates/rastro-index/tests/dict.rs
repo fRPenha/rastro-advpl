@@ -179,3 +179,29 @@ fn parametro_por_filial_vira_brief_unico() {
             .contains("X6_CONTEUD: RJ")
     );
 }
+
+#[test]
+fn menu_sem_prefixo_u_liga_a_user_function() {
+    let (src, dict) = setup("d_menu_u");
+    std::fs::write(
+        dict.join("menu.csv"),
+        "MODULO;CAMINHO;FUNCAO\nSIGAFAT;Cadastros > Teste;rfxdic03\nSIGAFAT;Padrao;MATA010\n",
+    )
+    .unwrap();
+    rastro_index::index_dict(&src, Some(&dict)).unwrap();
+    let c = query::open(&src).unwrap();
+    let b = query::brief(&c, "U_RFXDIC03").unwrap();
+    assert!(
+        b.contains("## Menu\n\n- `SIGAFAT > Cadastros > Teste`"),
+        "{b}"
+    );
+    // Sem User Function com o nome: fica como está.
+    let n: i64 = c
+        .query_row(
+            "SELECT count(*) FROM edges WHERE kind = 'menu' AND dst = 'MATA010'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+}

@@ -507,6 +507,7 @@ dependencies = [
  "rastro-parser",
  "rastro-rules",
  "rusqlite",
+ "serde_json",
 ]
 
 [[package]]

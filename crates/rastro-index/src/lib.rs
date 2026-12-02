@@ -8,8 +8,10 @@ use rusqlite::{Connection, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub mod dead;
 pub mod dict;
 pub mod query;
+pub mod uso;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -31,6 +33,8 @@ CREATE INDEX IF NOT EXISTS edges_file ON edges(file);
 CREATE TABLE IF NOT EXISTS warnings(kind TEXT NOT NULL, prefix TEXT NOT NULL, keys TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS dict_attrs(symbol INTEGER NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS dict_attrs_symbol ON dict_attrs(symbol);
+CREATE TABLE IF NOT EXISTS usage(file INTEGER NOT NULL, rotina TEXT NOT NULL, fonte TEXT, data TEXT);
+CREATE INDEX IF NOT EXISTS usage_rotina ON usage(rotina);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(text, kind UNINDEXED, file UNINDEXED, line UNINDEXED);
 ";
 
@@ -48,6 +52,10 @@ pub struct Report {
     pub warnings: Vec<String>,
     /// Registros por CSV do dicionário (`sx3.csv`, linhas), na ordem de `dict::FILES`.
     pub dict: Vec<(String, usize)>,
+    /// Execuções no log de uso (`--uso`), se houver log.
+    pub uso: Option<usize>,
+    /// Linhas inválidas do log de uso: `uso.jsonl:2: linha inválida`.
+    pub uso_avisos: Vec<String>,
 }
 
 /// Fontes sob `dir` em ordem estável, sem descer em `.rastro`.
@@ -122,6 +130,31 @@ pub fn index(dir: &Path) -> Result<Report> {
 /// Indexa fontes e, se houver, o dicionário em CSV (D-008). Sem `dict`, reusa o diretório da
 /// última execução (`meta 'dict'`).
 pub fn index_dict(dir: &Path, dict: Option<&Path>) -> Result<Report> {
+    index_full(dir, dict, None)
+}
+
+/// Caminho guardado em `meta` (`dict`, `uso`).
+fn meta_path(conn: &Connection, k: &str) -> Option<PathBuf> {
+    conn.query_row("SELECT v FROM meta WHERE k = ?1", [k], |r| {
+        r.get::<_, String>(0)
+    })
+    .ok()
+    .map(PathBuf::from)
+}
+
+/// Grava em `meta` o caminho canônico informado na linha de comando.
+fn set_meta_path(tx: &Connection, k: &str, p: &Path) -> Result<PathBuf> {
+    let p = std::fs::canonicalize(p).map_err(|e| format!("--{k} {}: {e}", p.display()))?;
+    tx.execute(
+        "INSERT OR REPLACE INTO meta(k, v) VALUES (?1, ?2)",
+        params![k, p.to_string_lossy()],
+    )?;
+    Ok(p)
+}
+
+/// Fontes, dicionário (D-008) e log de uso real (D-009). Sem `dict` ou `uso`, reusa o caminho
+/// da última execução.
+pub fn index_full(dir: &Path, dict: Option<&Path>, uso: Option<&Path>) -> Result<Report> {
     let root = dir.join(".rastro");
     std::fs::create_dir_all(&root)?;
     let ignore = root.join(".gitignore");
@@ -144,7 +177,15 @@ pub fn index_dict(dir: &Path, dict: Option<&Path>) -> Result<Report> {
         .ok();
     let rebuilt = old_config.as_deref() != Some(config.as_str());
     if rebuilt {
-        for t in ["files", "symbols", "edges", "fts", "warnings", "dict_attrs"] {
+        for t in [
+            "files",
+            "symbols",
+            "edges",
+            "fts",
+            "warnings",
+            "dict_attrs",
+            "usage",
+        ] {
             tx.execute(&format!("DROP TABLE {t}"), [])?;
         }
         tx.execute_batch(SCHEMA)?;
@@ -186,20 +227,8 @@ pub fn index_dict(dir: &Path, dict: Option<&Path>) -> Result<Report> {
         store(&tx, &rel, &hash, &rastro_parser::parse_bytes(&raw), &rules)?;
     }
     let dict = match dict {
-        Some(d) => {
-            let d = std::fs::canonicalize(d).map_err(|e| format!("--dict {}: {e}", d.display()))?;
-            tx.execute(
-                "INSERT OR REPLACE INTO meta(k, v) VALUES ('dict', ?1)",
-                [d.to_string_lossy()],
-            )?;
-            Some(d)
-        }
-        None => tx
-            .query_row("SELECT v FROM meta WHERE k = 'dict'", [], |r| {
-                r.get::<_, String>(0)
-            })
-            .ok()
-            .map(PathBuf::from),
+        Some(d) => Some(set_meta_path(&tx, "dict", d)?),
+        None => meta_path(&tx, "dict"),
     };
     for (kind, path, rel) in dict.as_deref().map(dict::list).unwrap_or_default() {
         let raw = std::fs::read(&path)?;
@@ -222,11 +251,54 @@ pub fn index_dict(dir: &Path, dict: Option<&Path>) -> Result<Report> {
         )?;
         dict::store(&tx, kind, &rel, tx.last_insert_rowid(), &raw, &rules)?;
     }
+    let uso = match uso {
+        Some(u) => Some(set_meta_path(&tx, "uso", u)?),
+        None => meta_path(&tx, "uso"),
+    };
+    // Log que sumiu do disco: sai do índice (fica em `known`).
+    if let Some((path, rel)) = uso.as_deref().and_then(uso::file) {
+        let raw = std::fs::read(&path)?;
+        let hash = hash(&raw);
+        let fresh = match known.remove(&rel) {
+            None => {
+                rep.new += 1;
+                true
+            }
+            Some((_, old)) if old == hash => {
+                rep.unchanged += 1;
+                false
+            }
+            Some((id, _)) => {
+                rep.changed += 1;
+                forget(&tx, id, &rel)?;
+                true
+            }
+        };
+        if fresh {
+            tx.execute(
+                "INSERT INTO files(path, hash, encoding) VALUES (?1, ?2, 'utf8')",
+                params![rel, hash],
+            )?;
+            rep.uso_avisos = uso::store(&tx, tx.last_insert_rowid(), &rel, &raw)?;
+        }
+    }
     for (rel, (id, _)) in &known {
         rep.removed += 1;
         forget(&tx, *id, rel)?;
     }
     if rep.new + rep.changed + rep.removed > 0 {
+        // Menu pode citar a User Function sem `U_`; roda depois dos fontes para valer também
+        // quando só o fonte mudou.
+        tx.execute(
+            "UPDATE edges SET dst = 'U_' || dst WHERE kind = 'menu' AND dst NOT LIKE 'U\\_%' ESCAPE '\\'
+               AND EXISTS (SELECT 1 FROM symbols s WHERE s.kind = 'user' AND s.key = 'U_' || edges.dst)",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE usage SET rotina = 'U_' || rotina WHERE rotina NOT LIKE 'U\\_%' ESCAPE '\\'
+               AND EXISTS (SELECT 1 FROM symbols s WHERE s.kind = 'user' AND s.key = 'U_' || usage.rotina)",
+            [],
+        )?;
         tx.execute("DELETE FROM warnings", [])?;
         // Protheus guarda só 10 caracteres do nome compilado: `U_` conta.
         tx.execute(
@@ -256,6 +328,15 @@ pub fn index_dict(dir: &Path, dict: Option<&Path>) -> Result<Report> {
     rep.dict = st
         .query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?
         .collect::<rusqlite::Result<_>>()?;
+    let n = count("usage")? as usize;
+    rep.uso = conn
+        .query_row(
+            "SELECT 1 FROM files WHERE path LIKE 'uso:%'",
+            [],
+            |_| Ok(()),
+        )
+        .is_ok()
+        .then_some(n);
     let mut st = conn.prepare("SELECT prefix, keys FROM warnings ORDER BY prefix")?;
     rep.warnings = st
         .query_map([], |r| {
@@ -274,7 +355,12 @@ fn forget(tx: &Connection, id: i64, rel: &str) -> rusqlite::Result<()> {
         "DELETE FROM dict_attrs WHERE symbol IN (SELECT id FROM symbols WHERE file = ?1)",
         [rel],
     )?;
-    for t in ["files WHERE id", "edges WHERE file", "fts WHERE file"] {
+    for t in [
+        "files WHERE id",
+        "edges WHERE file",
+        "fts WHERE file",
+        "usage WHERE file",
+    ] {
         tx.execute(&format!("DELETE FROM {t} = ?1"), [id])?;
     }
     tx.execute("DELETE FROM symbols WHERE file = ?1", [rel])?;

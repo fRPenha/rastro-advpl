@@ -506,6 +506,17 @@ pub fn fresh(dir: &Path) -> Result<Freshness> {
             Some(_) => {}
         }
     }
+    let uso: Option<String> = conn
+        .query_row("SELECT v FROM meta WHERE k = 'uso'", [], |r| r.get(0))
+        .ok();
+    if let Some((path, rel)) = uso.and_then(|u| crate::uso::file(Path::new(&u))) {
+        let hash = crate::hash(&std::fs::read(&path)?);
+        match known.remove(&rel) {
+            None => f.added.push(rel),
+            Some(h) if h != hash => f.changed.push(rel),
+            Some(_) => {}
+        }
+    }
     f.removed = known.into_keys().collect();
     f.removed.sort();
     Ok(f)
