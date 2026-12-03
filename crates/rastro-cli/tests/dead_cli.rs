@@ -46,7 +46,10 @@ fn dead_code_markdown_nivel_e_json() {
     assert!(!t.contains("## Médio") && !t.contains("## Baixo"), "{t}");
     let j = out(&rastro(&["dead-code", d, "--json"]));
     assert!(!j.is_empty());
-    for l in j.lines() {
+    let (itens, resumo) = j.trim_end().rsplit_once('\n').unwrap();
+    let r: serde_json::Value = serde_json::from_str(resumo).unwrap();
+    assert_eq!(r["total"], r["mostrados"], "{resumo}");
+    for l in itens.lines() {
         let v: serde_json::Value = serde_json::from_str(l).unwrap();
         for k in ["nivel", "chave", "arquivo", "linha", "motivo"] {
             assert!(v.get(k).is_some(), "{k}: {l}");

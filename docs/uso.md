@@ -286,10 +286,100 @@ diferentes dão a linha "config: versão, schema ou regras mudaram desde o
 index". Tudo termina com a linha
 "índice desatualizado: rode \`rastro index <dir>\`".
 
+## rastro impacto
+
+```
+rastro impacto <símbolo> [--dir <dir>] [--niveis N] [--limit N] [--json]
+```
+
+Lista quem é afetado por uma mudança no símbolo, por nível. Nível 1: tudo
+que usa o alvo (chamada, ExecAuto, menu, tabela, campo, `MV_`, validação ou
+gatilho do dicionário). Níveis seguintes: quem chama os do nível anterior.
+O alvo aceita chave, nome ou símbolo externo, como o `brief`.
+
+- `--niveis N`: profundidade (padrão 2).
+- `--limit N`: itens por nível (padrão 30, 0 = todos). O título do nível
+  mostra o total, mesmo quando corta.
+- `--json`: uma linha JSON por símbolo, `{nivel, chave, tipo, arquivo, linha}`.
+  A última linha é sempre o resumo
+  `{"total","mostrados","limite","por_nivel","fontes_dinamicas"}`: se
+  `mostrados` for menor que `total`, houve corte; `por_nivel` diz o total e
+  os mostrados de cada nível.
+
+Ciclo de chamadas não repete nem trava. Se algum fonte tem chamada dinâmica
+(macro, `&`), a saída avisa que o resultado pode estar incompleto.
+
+| Código | Significado |
+|---|---|
+| 0 | impacto gerado, com ou sem afetados |
+| 1 | símbolo não encontrado |
+| 2 | uso errado, índice ausente ou erro de banco |
+
+Com o índice das fixtures feito com `--dict fixtures/dict`:
+
+```bash
+rastro impacto U_RFXDIC02 --dir fixtures/advpl
+```
+
+```
+# Impacto de `U_RFXDIC02`: 2 símbolo(s) em até 2 nível(is)
+
+## Nível 1 (2)
+
+- `ZZ1_DESC:X3_RELACAO` (expr, dict:sx3.csv:4)
+- `ZZ1_COD#001:X7_REGRA` (expr, dict:sx7.csv:2)
+
+Aviso: 1 fonte(s) com chamada dinâmica; o impacto pode estar incompleto.
+```
+
+## rastro caminho
+
+```
+rastro caminho <de> <para> [--dir <dir>] [--max N] [--json]
+```
+
+Mostra o caminho mais curto de `<de>` até `<para>`, um salto por linha, com
+o arquivo e a linha de cada chamada. `--max N` limita os saltos (padrão 10).
+`--json`: uma linha por salto, `{de, para, arquivo, linha}`.
+Sem caminho: mensagem no stderr e saída 1.
+
+```bash
+rastro caminho U_RFXTAB01 SA1 --dir fixtures/advpl
+```
+
+```
+# Caminho de `U_RFXTAB01` até `SA1`: 1 salto(s)
+
+1. `U_RFXTAB01` → `SA1` (tabela_parametro.prw:6)
+```
+
+## rastro hubs
+
+```
+rastro hubs [--dir <dir>] [--top N] [--json]
+```
+
+Lista os símbolos com mais chamadores distintos (padrão 20), com o número
+de chamadores e de chamadas que cada um faz. Mostra onde uma mudança tem
+mais alcance. `--json`: uma linha por símbolo,
+`{chave, tipo, arquivo, linha, chamadores, chamadas}`.
+
+```bash
+rastro hubs --top 3 --dir fixtures/advpl
+```
+
+```
+# Hubs: 3 símbolo(s) com mais chamadores distintos
+
+- `U_RFXDIC02` (user, dicionario.prw:8): 2 chamador(es), faz 1 chamada(s)
+- `U_RFXDIC01` (user, dicionario.prw:5): 1 chamador(es), faz 1 chamada(s)
+- `U_RFXUSR02` (user, user_function.prw:9): 1 chamador(es), faz 1 chamada(s)
+```
+
 ## rastro dead-code
 
 ```
-rastro dead-code <dir> [--nivel alto|medio|baixo] [--json]
+rastro dead-code <dir> [--nivel alto|medio|baixo] [--limit N] [--resumo] [--json]
 ```
 
 Lista User Functions e Static Functions sem chamador, agrupadas por nível
@@ -314,10 +404,19 @@ rastro dead-code fixtures/advpl --nivel alto
 
 Com uso real: 0
 Excluídos por padrão de entrada: 0
+Excluídos por anotação TLPP: 0
 Fontes com chamada dinâmica: 1
 ```
 
-`--json` troca o Markdown por uma linha JSON por candidato.
+Função TLPP com anotação logo acima da declaração (`@TestFixture`, `@Get`,
+`@Post`…) não entra: quem chama é o framework (runner de teste, REST).
+
+`--limit N` corta a lista no total (padrão 100, 0 = todos), na ordem de
+nível: o alto vem primeiro. A última linha diz quantos ficaram de fora:
+"- … e mais K (use --limit 0)". `--resumo` mostra só a contagem por nível e
+os fontes com mais candidatos. `--json` troca o Markdown por uma linha JSON
+por candidato, com o mesmo limite. A última linha é sempre o resumo
+`{"total","mostrados","com_uso","entradas","anotadas","fontes_dinamicas"}`.
 
 ## rastro doc
 
@@ -378,7 +477,10 @@ Ferramentas:
 |---|---|---|
 | `brief` | `symbol` | o mesmo Markdown do `rastro brief` |
 | `search` | `text`, `limit` (opcional) | as mesmas linhas do `rastro search` |
-| `dead_code` | `nivel` (opcional) | o mesmo Markdown do `rastro dead-code` |
+| `dead_code` | `nivel`, `limit` (padrão 100), `resumo` (opcionais) | o mesmo Markdown do `rastro dead-code` |
+| `impacto` | `symbol`, `niveis`, `limit` (opcionais) | o mesmo Markdown do `rastro impacto` |
+| `caminho` | `from`, `to`, `max` (opcional) | o mesmo Markdown do `rastro caminho`; sem caminho, uma linha que diz isso |
+| `hubs` | `top` (opcional) | o mesmo Markdown do `rastro hubs` |
 | `doc` | `symbol` | o doc em cache e o estado (fresco ou velho); sem cache, o comando que gera. Nunca chama o LLM |
 | `query` | `sql` | resultado de um `SELECT` no índice (SQLite), até 200 linhas separadas por TAB; escrita volta erro. A descrição da ferramenta traz o schema |
 

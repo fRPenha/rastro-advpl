@@ -7,6 +7,16 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- `rastro impacto <símbolo>`: quem é afetado por uma mudança, por nível
+  (`--niveis`, padrão 2; `--limit` por nível, padrão 30). Nível 1 inclui
+  tabela, campo, `MV_` e dicionário; avisa quando há chamada dinâmica.
+- `rastro caminho <de> <para>`: caminho mais curto de chamadas, com arquivo e
+  linha de cada salto (`--max`, padrão 10). Sem caminho, sai com 1.
+- `rastro hubs`: símbolos com mais chamadores distintos (`--top`, padrão 20).
+- MCP: ferramentas `impacto`, `caminho` e `hubs`; `dead_code` aceita `limit`
+  e `resumo`.
+- `rastro dead-code --limit N` (padrão 100, 0 = todos) e `--resumo`.
+
 - `rastro index <dir> --dict <pasta>`: lê o dicionário SX (SX2, SX3, SIX, SX6,
   SX7, SX9) e o menu em CSV. O `brief` de tabela, campo e `MV_` mostra as
   colunas do dicionário; função chamada em validação ou gatilho mostra a
@@ -45,6 +55,9 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
 ### Alterado
 
+- `rastro dead-code` mostra até 100 candidatos por padrão, do nível alto ao
+  baixo, e diz quantos ficaram de fora. Use `--limit 0` para a lista
+  inteira.
 - `rastro verify --fresh` também confere os CSVs do dicionário e o log de uso.
 - Item de menu sem `U_` liga à User Function de mesmo nome.
 - O schema do índice mudou: o próximo `rastro index` recria o índice.

@@ -1,7 +1,7 @@
 //! Candidatos a código morto (D-009): `user` e `static` sem chamador, com nível e motivo.
 
 use rusqlite::Connection;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Janela mínima do log de uso para subir `user` sem execução a alto (RB-002).
@@ -61,6 +61,8 @@ pub struct Dead {
     pub com_uso: usize,
     /// Excluídos por `[[entrada]]` nas regras do projeto.
     pub entradas: usize,
+    /// Excluídos por anotação TLPP acima da declaração (`@TestFixture`, `@Get`…).
+    pub anotadas: usize,
     /// Fontes com aresta `dynamic`.
     pub dinamicos: usize,
 }
@@ -81,6 +83,35 @@ fn padroes(dir: &Path) -> crate::Result<Vec<String>> {
         out.extend(rastro_rules::entradas(&src).map_err(|e| format!("{}: {e}", p.display()))?);
     }
     Ok(out)
+}
+
+/// Linhas de um fonte `.tlpp`, lidas uma vez; vazio para outra extensão ou se não abrir.
+fn linhas<'a>(cache: &'a mut HashMap<String, Vec<String>>, dir: &Path, file: &str) -> &'a [String] {
+    cache.entry(file.to_string()).or_insert_with(|| {
+        if !file.to_lowercase().ends_with(".tlpp") {
+            return vec![];
+        }
+        std::fs::read(dir.join(file))
+            .map(|raw| {
+                let (t, _) = rastro_parser::decode(&raw);
+                t.lines().map(str::to_string).collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// Anotação logo acima da declaração da linha `line` (1-based): quem chama é o framework
+/// (runner de teste, REST). Sobe pelas linhas em branco e por anotação em várias linhas.
+fn anotada(ls: &[String], line: i64) -> bool {
+    let fim = (line.max(1) as usize - 1).min(ls.len());
+    ls[..fim]
+        .iter()
+        .rev()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .take(5)
+        .take_while(|l| l.starts_with('@') || l.ends_with(',') || l.ends_with(')'))
+        .any(|l| l.starts_with('@'))
 }
 
 /// Lista os candidatos do índice aberto em `conn` para o projeto `dir`.
@@ -148,6 +179,7 @@ pub fn dead(conn: &Connection, dir: &Path) -> crate::Result<Dead> {
                                AND (e.src IS NULL OR e.src <> s.id))
           ORDER BY s.file, s.line",
     )?;
+    let mut fontes = HashMap::new();
     let rows = st.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -161,6 +193,10 @@ pub fn dead(conn: &Connection, dir: &Path) -> crate::Result<Dead> {
         let (kind, name, key, file, line) = row?;
         if pats.iter().any(|p| rastro_rules::glob(p, &name)) {
             d.entradas += 1;
+            continue;
+        }
+        if anotada(linhas(&mut fontes, dir, &file), line) {
+            d.anotadas += 1;
             continue;
         }
         let user = kind == "user";
@@ -197,15 +233,19 @@ pub fn dead(conn: &Connection, dir: &Path) -> crate::Result<Dead> {
             motivo: motivo.join("; "),
         });
     }
+    // Alto primeiro (sort estável): o `--limit` do JSON corta como o texto.
+    d.list.sort_by_key(|x| std::cmp::Reverse(x.nivel));
     Ok(d)
 }
 
 /// Markdown agrupado por nível (do alto ao baixo), com rodapé de contagens.
-pub fn text(d: &Dead, min: Nivel) -> String {
+pub fn text(d: &Dead, min: Nivel, limit: usize) -> String {
     let n = d.list.iter().filter(|c| c.nivel >= min).count();
     let mut out = format!("# Código morto: {n} candidato(s)\n");
+    // Corte no total, na ordem de nível (D14-5): o alto vem primeiro.
+    let mut resta = if limit == 0 { usize::MAX } else { limit };
     for nv in [Nivel::Alto, Nivel::Medio, Nivel::Baixo] {
-        if nv < min {
+        if nv < min || resta == 0 {
             continue;
         }
         let it: Vec<_> = d.list.iter().filter(|c| c.nivel == nv).collect();
@@ -213,25 +253,60 @@ pub fn text(d: &Dead, min: Nivel) -> String {
             continue;
         }
         out += &format!("\n## {}\n\n", nv.titulo());
-        for c in it {
+        for c in it.iter().take(resta) {
             out += &format!(
                 "- `{}` ({}:{}): {}\n",
                 c.chave, c.arquivo, c.linha, c.motivo
             );
         }
+        resta -= resta.min(it.len());
+    }
+    if limit > 0 && n > limit {
+        out += &format!("- … e mais {} (use --limit 0)\n", n - limit);
     }
     out += &format!(
-        "\nCom uso real: {}\nExcluídos por padrão de entrada: {}\nFontes com chamada dinâmica: {}\n",
-        d.com_uso, d.entradas, d.dinamicos
+        "\nCom uso real: {}\nExcluídos por padrão de entrada: {}\nExcluídos por anotação TLPP: {}\nFontes com chamada dinâmica: {}\n",
+        d.com_uso, d.entradas, d.anotadas, d.dinamicos
     );
     out
 }
 
-/// Uma linha JSON por candidato: `{nivel, chave, arquivo, linha, motivo}`.
-pub fn json(d: &Dead, min: Nivel) -> String {
-    d.list
+/// Contagem por nível e os 10 fontes com mais candidatos (FR-007).
+pub fn resumo(d: &Dead, min: Nivel) -> String {
+    let v: Vec<_> = d.list.iter().filter(|c| c.nivel >= min).collect();
+    let mut out = format!("# Código morto: {} candidato(s)\n\n", v.len());
+    for nv in [Nivel::Alto, Nivel::Medio, Nivel::Baixo] {
+        if nv >= min {
+            let n = v.iter().filter(|c| c.nivel == nv).count();
+            out += &format!("- {}: {n}\n", nv.titulo());
+        }
+    }
+    let mut por: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for c in &v {
+        *por.entry(c.arquivo.as_str()).or_default() += 1;
+    }
+    let mut por: Vec<_> = por.into_iter().collect();
+    por.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    if !por.is_empty() {
+        out += "\n## Fontes com mais candidatos\n\n";
+        for (f, n) in por.iter().take(10) {
+            out += &format!("- {f}: {n}\n");
+        }
+    }
+    out
+}
+
+/// Uma linha JSON por candidato: `{nivel, chave, arquivo, linha, motivo}`. A última linha é o
+/// resumo `{total, mostrados, com_uso, entradas, anotadas, fontes_dinamicas}`, sempre presente.
+pub fn json(d: &Dead, min: Nivel, limit: usize) -> String {
+    let v: Vec<_> = d.list.iter().filter(|c| c.nivel >= min).collect();
+    let n = if limit == 0 {
+        v.len()
+    } else {
+        v.len().min(limit)
+    };
+    let mut out: String = v[..n]
         .iter()
-        .filter(|c| c.nivel >= min)
         .map(|c| {
             serde_json::json!({
                 "nivel": c.nivel.id(),
@@ -243,5 +318,16 @@ pub fn json(d: &Dead, min: Nivel) -> String {
             .to_string()
                 + "\n"
         })
-        .collect()
+        .collect();
+    out += &serde_json::json!({
+        "total": v.len(),
+        "mostrados": n,
+        "com_uso": d.com_uso,
+        "entradas": d.entradas,
+        "anotadas": d.anotadas,
+        "fontes_dinamicas": d.dinamicos,
+    })
+    .to_string();
+    out.push('\n');
+    out
 }

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub mod dead;
 pub mod dict;
 pub mod doc;
+pub mod grafo;
 pub mod query;
 pub mod uso;
 

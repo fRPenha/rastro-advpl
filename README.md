@@ -45,6 +45,8 @@ rastro brief U_RFXUSR02 --dir fixtures/advpl
 rastro search MV_RFXDIAS --dir fixtures/advpl
 rastro verify --fresh --dir fixtures/advpl
 rastro dead-code fixtures/advpl
+rastro impacto U_RFXDIC02 --dir fixtures/advpl
+rastro hubs --dir fixtures/advpl
 rastro doc fixtures/advpl --todos
 rastro serve --dir fixtures/advpl
 ```
@@ -129,7 +131,11 @@ Ao responder perguntas sobre os fontes:
 - Use `brief` para um símbolo (quem chama, o que chama, tabelas, campos,
   `MV_`), `search` para texto e `query` para SQL só leitura no índice. A
   descrição da `query` traz o schema.
-- Use `dead_code` para candidatos a código morto. É lista para revisão
+- Use `impacto` para saber o que uma mudança atinge (por nível),
+  `caminho` para ver como A chega a B e `hubs` para achar os símbolos com
+  mais chamadores. Prefira essas ferramentas a montar CTE na `query`.
+- Use `dead_code` para candidatos a código morto (padrão: 100 itens;
+  `resumo` dá só as contagens). É lista para revisão
   humana, não ordem de apagar: leia o nível e o motivo
   ([docs/dead-code.md](docs/dead-code.md)).
 - Use `doc` para ler a documentação em cache de uma função. Ela não gera

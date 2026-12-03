@@ -2,6 +2,7 @@ mod bench;
 mod brief;
 mod dead;
 mod doc;
+mod grafo;
 mod index;
 mod llm;
 mod painel;
@@ -16,7 +17,10 @@ const USO: &str = "uso:
   rastro index <dir> [--dict <dir>] [--uso <arq>]  indexa os fontes (dicionário SX em CSV, log de uso)
   rastro brief <símbolo> [--dir <dir>]             resumo Markdown de um símbolo
   rastro search <texto> [--dir <dir>] [--limit N]  busca texto nos fontes indexados
-  rastro dead-code <dir> [--nivel N] [--json]      candidatos a código morto
+  rastro impacto <símbolo> [--niveis N] [--limit N] [--dir <dir>] [--json]  quem é afetado, por nível
+  rastro caminho <de> <para> [--max N] [--dir <dir>] [--json]  caminho mais curto de chamadas
+  rastro hubs [--top N] [--dir <dir>] [--json]     símbolos com mais chamadores
+  rastro dead-code <dir> [--nivel N] [--limit N] [--resumo] [--json]  candidatos a código morto
   rastro doc <dir> <símbolo> [--forcar]            documentação por LLM, em cache (--todos [--limite N])
   rastro verify --fresh [--dir <dir>]              confere se o índice está em dia
   rastro mcp [--dir <dir>]                         servidor MCP por stdio
@@ -32,6 +36,9 @@ fn main() {
         Some("bench") => std::process::exit(bench::run(&args[1..])),
         Some("index") => std::process::exit(index::run(&args[1..])),
         Some("brief") => std::process::exit(brief::run(&args[1..])),
+        Some("impacto") => std::process::exit(grafo::impacto(&args[1..])),
+        Some("caminho") => std::process::exit(grafo::caminho(&args[1..])),
+        Some("hubs") => std::process::exit(grafo::hubs(&args[1..])),
         Some("dead-code") => std::process::exit(dead::run(&args[1..])),
         Some("doc") => std::process::exit(doc::run(&args[1..])),
         Some("search") => std::process::exit(search::run(&args[1..])),
