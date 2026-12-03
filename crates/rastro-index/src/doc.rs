@@ -111,6 +111,15 @@ pub fn alvo(conn: &Connection, dir: &Path, sym: &str) -> crate::Result<Alvo> {
     }
 }
 
+/// Função pelo id do símbolo; `None` se o id não existe ou o kind não é documentável.
+pub fn alvo_id(conn: &Connection, dir: &Path, id: i64) -> crate::Result<Option<Alvo>> {
+    let ls = linhas(conn, "AND id = CAST(?1 AS INTEGER)", Some(&id.to_string()))?;
+    match ls.first() {
+        None => Ok(None),
+        Some(l) => Ok(Some(ler_fonte(conn, dir, &l.1.clone(), &ls)?.remove(0))),
+    }
+}
+
 /// Todas as funções documentáveis, por arquivo e linha; cada fonte é lido uma vez.
 pub fn alvos(conn: &Connection, dir: &Path) -> crate::Result<Vec<Alvo>> {
     let ls = linhas(conn, "", None)?;

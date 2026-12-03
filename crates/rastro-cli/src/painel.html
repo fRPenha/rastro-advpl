@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rastro</title>
+<!--MODO-->
+<style>
+/* Tema: sobreponha estas variáveis em --tema <css> (docs/painel.md). */
+:root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --mut: #6b6b70; --lin: #d8d8dc; --cx: #f3f3f5; --acc: #0a5bd3; --fonte: system-ui, sans-serif; --mono: ui-monospace, monospace; }
+@media (prefers-color-scheme: dark) { :root { --fg: #e8e8ea; --bg: #17171a; --mut: #9a9aa2; --lin: #34343a; --cx: #222227; --acc: #6ea8ff; } }
+body { margin: 0; font: 15px/1.5 var(--fonte); color: var(--fg); background: var(--bg); }
+header { display: flex; gap: 1rem; align-items: center; padding: .5rem 1rem; border-bottom: 1px solid var(--lin); flex-wrap: wrap; }
+nav a { margin-right: .25rem; padding: .25rem .6rem; border-radius: .3rem; text-decoration: none; }
+nav a[aria-current] { background: var(--cx); font-weight: 600; }
+.app { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: calc(100vh - 3rem); }
+.app > section { padding: 1rem; overflow: auto; }
+#det { border-left: 1px solid var(--lin); }
+#det:empty { display: none; }
+.app:has(#det:empty) { grid-template-columns: 1fr; }
+@media (max-width: 800px) { .app { grid-template-columns: 1fr; } #det { border-left: 0; border-top: 1px solid var(--lin); } }
+input { font: inherit; padding: .35rem .6rem; width: min(36rem, 100%); box-sizing: border-box; color: inherit; background: var(--bg); border: 1px solid var(--lin); border-radius: .3rem; }
+table { border-collapse: collapse; width: 100%; }
+td, th { text-align: left; padding: .2rem .5rem; border-bottom: 1px solid var(--lin); vertical-align: top; }
+pre, code { font-family: var(--mono); }
+pre { background: var(--cx); padding: .75rem; overflow-x: auto; white-space: pre; }
+h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; }
+.mut { color: var(--mut); }
+.hit { padding: .15rem 0; border-bottom: 1px solid var(--lin); }
+a { color: var(--acc); }
+nav a, header b { color: inherit; }
+</style>
+<!--TEMA-->
+</head>
+<body>
+<header><b>Rastro</b><nav>
+<a href="#">Busca</a><a href="#simbolos">Símbolos</a><a href="#dead">Código morto</a>
+</nav></header>
+<div class="app"><section id="m"></section><section id="det" aria-live="polite"></section></div>
+<script>
+"use strict";
+const ESTATICO = !!window.RASTRO_ESTATICO;
+const m = document.getElementById("m"), det = document.getElementById("det");
+const MIN = 3, MAX = 300;
+
+// Dado vem do índice; entra na página só por textContent, nunca por innerHTML.
+function el(tag, txt, filhos) {
+  const e = document.createElement(tag);
+  if (txt != null) e.textContent = txt;
+  for (const f of filhos || []) e.append(f);
+  return e;
+}
+function link(txt, href) { const a = el("a", txt); a.href = href; return a; }
+
+// FNV-1a 32 bits sobre UTF-8: o mesmo hash de painel::fnv no Rust.
+function fnv(s) {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(s)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+
+const pend = {};
+window.rastro = (nome, v) => { const p = pend[nome]; delete pend[nome]; if (p) p(v); };
+// Servidor: fetch em api/. Estático: <script> em data/, que funciona em file://.
+function carregar(nome) {
+  if (!ESTATICO) return fetch("api/" + nome).then(r => r.ok ? r.json() : Promise.reject(r.status + " " + r.statusText));
+  return new Promise((ok, falha) => {
+    pend[nome] = ok;
+    const s = document.createElement("script");
+    s.src = "data/" + nome + ".js";
+    s.onerror = () => { delete pend[nome]; falha("sem " + s.src); };
+    s.onload = () => s.remove();
+    document.head.append(s);
+  });
+}
+const cache = {};
+const uma = nome => cache[nome] = cache[nome] || carregar(nome);
+
+let busca = null;
+async function buscar(q) {
+  if (!ESTATICO) return carregar("busca?limit=" + MAX + "&q=" + encodeURIComponent(q));
+  busca = busca || await uma("busca");
+  const t = q.toLowerCase(), r = [];
+  for (const h of busca) if (h.text.toLowerCase().includes(t) && r.push(h) >= MAX) break;
+  return r;
+}
+
+let ultimaBusca = "";
+function telaBusca() {
+  const f = el("input"); f.type = "search"; f.value = ultimaBusca;
+  f.placeholder = "texto, função, tabela, campo ou MV_"; f.setAttribute("aria-label", "busca");
+  const res = el("div");
+  let t;
+  async function pintar() {
+    const q = ultimaBusca = f.value.trim();
+    if (!q) return res.replaceChildren(el("p", ESTATICO ? "Busca nos fontes indexados." : "Busca nos fontes indexados. Clique num resultado para abrir o brief.", []));
+    if (q.length < MIN) return res.replaceChildren(el("p", "digite 3 ou mais caracteres"));
+    try {
+      const hs = await buscar(q);
+      if (f.value.trim() !== q) return;
+      const grupos = {};
+      for (const h of hs) (grupos[h.kind] = grupos[h.kind] || []).push(h);
+      const partes = [el("p", hs.length >= MAX ? `${MAX}+ ocorrências; refine a busca.` : `${hs.length} ocorrências`)];
+      for (const [k, v] of Object.entries(grupos).sort((a, b) => (a[0] === "code") - (b[0] === "code") || a[0].localeCompare(b[0]))) {
+        partes.push(el("h2", `${k} (${v.length})`));
+        for (const h of v) {
+          const linha = el("div", null, [el("span", `${h.file}:${h.line}  `)]);
+          linha.className = "hit";
+          linha.append(h.kind === "code" || !h.text ? el("code", h.text) : link(h.text, "#k/" + encodeURIComponent(h.text)));
+          if (h.dono) linha.append(el("span", "  em "), link(h.dono.key, "#s/" + h.dono.id));
+          partes.push(linha);
+        }
+      }
+      res.replaceChildren(...partes);
+    } catch (e) { res.replaceChildren(el("p", "erro: " + e)); }
+  }
+  f.oninput = () => { clearTimeout(t); t = setTimeout(pintar, ESTATICO ? 100 : 250); };
+  m.replaceChildren(f, res);
+  pintar();
+  f.focus();
+}
+
+async function telaSimbolos() {
+  const simbolos = await uma("simbolos");
+  const f = el("input"); f.placeholder = "filtrar por nome, chave ou fonte"; f.setAttribute("aria-label", "filtro");
+  const cont = el("p", null), corpo = el("tbody");
+  const tab = el("table", null, [el("thead", null, [el("tr", null, ["Nome", "Tipo", "Fonte"].map(t => el("th", t)))]), corpo]);
+  function pintar() {
+    const t = f.value.trim().toLowerCase();
+    const v = t ? simbolos.filter(s => (s.key + " " + s.file + " " + s.name).toLowerCase().includes(t)) : simbolos;
+    corpo.replaceChildren(...v.slice(0, MAX).map(s =>
+      el("tr", null, [el("td", null, [link(s.name, "#s/" + s.id)]), el("td", s.kind), el("td", s.file + ":" + s.line)])));
+    cont.textContent = v.length > MAX ? `${v.length} símbolos; mostrando ${MAX}. Refine o filtro.` : `${v.length} símbolos`;
+  }
+  f.oninput = pintar;
+  m.replaceChildren(f, cont, tab);
+  pintar();
+  f.focus();
+}
+
+async function telaDead() {
+  const d = await uma("dead");
+  const linhas = d.candidatos.map(c => el("tr", null,
+    [el("td", c.nivel), el("td", c.chave), el("td", c.arquivo + ":" + c.linha), el("td", c.motivo)]));
+  m.replaceChildren(
+    el("h1", "Código morto"),
+    el("p", `${d.candidatos.length} candidatos · com uso real: ${d.com_uso} · excluídos por padrão de entrada: ${d.entradas} · fontes com chamada dinâmica: ${d.dinamicos}`),
+    el("table", null, [el("thead", null, [el("tr", null, ["Nível", "Chave", "Fonte", "Motivo"].map(t => el("th", t)))]), el("tbody", null, linhas)]));
+}
+
+// Brief ao lado: símbolo (#s/<id>) ou chave (#k/<texto>).
+function brief(s) {
+  const partes = [el("h1", s.name || s.key)];
+  if (s.file) { const p = el("p", `${s.kind} · ${s.key} · ${s.file}:${s.line}-${s.end_line}`); p.className = "mut"; partes.push(p); }
+  if (s.aviso) partes.push(el("p", "aviso: " + s.aviso));
+  partes.push(el("h2", "Brief"), el("pre", s.brief));
+  if (s.file) {
+    partes.push(el("h2", "Documentação"));
+    partes.push(s.doc ? el("div", null, [el("p", "estado: " + s.doc.estado), el("pre", s.doc.texto)])
+                      : el("p", "Sem doc em cache. Gere com: rastro doc <fontes> " + s.key));
+  }
+  if (s.fonte != null) partes.push(el("h2", "Fonte"), el("pre", s.fonte));
+  det.replaceChildren(...partes);
+  det.scrollTop = 0;
+}
+async function chave(k) {
+  if (!ESTATICO) return carregar("k/" + encodeURIComponent(k)).catch(() => Promise.reject("sem brief para " + k));
+  const v = (await uma("k/" + fnv(k)).catch(() => ({})))[k];
+  return v || Promise.reject("sem brief para " + k);
+}
+
+const ABAS = { "": telaBusca, busca: telaBusca, simbolos: telaSimbolos, dead: telaDead };
+let aba = null;
+async function rota() {
+  const h = location.hash.slice(1);
+  try {
+    if (h.startsWith("s/") || h.startsWith("k/")) {
+      if (aba === null) { aba = ""; await telaBusca(); }
+      brief(h.startsWith("s/") ? await uma("s/" + encodeURIComponent(h.slice(2))) : await chave(decodeURIComponent(h.slice(2))));
+      return;
+    }
+    aba = h in ABAS ? h : "";
+    for (const a of document.querySelectorAll("nav a"))
+      a.toggleAttribute("aria-current", a.getAttribute("href").slice(1) === (aba === "busca" ? "" : aba));
+    det.replaceChildren();
+    await ABAS[aba]();
+  } catch (e) { det.replaceChildren(el("p", "erro: " + e)); }
+}
+window.onhashchange = rota;
+rota();
+</script>
+</body>
+</html>

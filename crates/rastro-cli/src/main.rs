@@ -4,7 +4,10 @@ mod dead;
 mod doc;
 mod index;
 mod llm;
+mod painel;
 mod search;
+mod serve;
+mod site;
 mod verify;
 
 use std::collections::HashMap;
@@ -17,6 +20,8 @@ const USO: &str = "uso:
   rastro doc <dir> <símbolo> [--forcar]            documentação por LLM, em cache (--todos [--limite N])
   rastro verify --fresh [--dir <dir>]              confere se o índice está em dia
   rastro mcp [--dir <dir>]                         servidor MCP por stdio
+  rastro serve [--dir <dir>] [--bind <ip:porta>]   painel e API JSON em http://127.0.0.1:7979/
+  rastro export-site <dir> --out <pasta> [--com-fonte]  painel estático em HTML
   rastro bench <dir> [--out <dir>] [--list-failures]  mede o parser num diretório
   rastro --version | --help";
 
@@ -31,6 +36,8 @@ fn main() {
         Some("doc") => std::process::exit(doc::run(&args[1..])),
         Some("search") => std::process::exit(search::run(&args[1..])),
         Some("verify") => std::process::exit(verify::run(&args[1..])),
+        Some("serve") => std::process::exit(serve::run(&args[1..])),
+        Some("export-site") => std::process::exit(site::run(&args[1..])),
         Some("mcp") => std::process::exit(mcp(&args[1..])),
         Some("--help" | "-h") => println!("{USO}"),
         _ => {

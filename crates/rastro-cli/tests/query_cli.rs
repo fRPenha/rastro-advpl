@@ -92,10 +92,25 @@ fn search_acha_literal_e_aceita_aspas_e_parenteses() {
     let linhas: Vec<_> = out(&o).lines().map(str::to_string).collect();
     assert_eq!(linhas.len(), 2, "{}", out(&o));
     assert!(
-        linhas.iter().all(|l| l.contains("  call  DBS")),
+        linhas.iter().all(|l| l.to_lowercase().contains("dbs")),
         "{}",
         out(&o)
     );
+
+    // D-013 AC-002: trecho de código com dona, sem diferença de caixa; mínimo de 3 caracteres.
+    for q in ["nA + nB", "na + nb"] {
+        let o = rastro(&["search", q, "--dir", d]);
+        assert!(
+            out(&o).contains(
+                "static_function.prw:9  code  Return nA + nB  (em FSOMA@static_function.prw)"
+            ),
+            "{}",
+            out(&o)
+        );
+    }
+    let o = rastro(&["search", "nA", "--dir", d]);
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(out(&o).trim(), "digite 3 ou mais caracteres");
 
     let o = rastro(&["search", "\"x\" (y)", "--dir", d, "--limit", "5"]);
     assert_eq!(o.status.code(), Some(0), "{}", out(&o));
@@ -159,6 +174,12 @@ fn dicionario_index_verify_e_coluna_ausente() {
     let o = rastro(&["brief", "ZZ1_COD", "--dir", d]);
     assert_eq!(o.status.code(), Some(0), "{}", out(&o));
     assert!(out(&o).contains("X3_VALID: U_RFXDIC01"), "{}", out(&o));
+
+    // D-013 AC-004: trecho do título de campo e do caminho de menu acham o dono no dicionário.
+    let o = rastro(&["search", "registro, ch", "--dir", d]);
+    assert!(out(&o).contains("(em ZZ1_COD)"), "{}", out(&o));
+    let o = rastro(&["search", "Cadastros > Teste", "--dir", d]);
+    assert!(out(&o).contains("dict:menu.csv:2"), "{}", out(&o));
 
     std::fs::write(dict.join("sx6.csv"), "X6_VAR;X6_TIPO\nMV_ZZTESTE;C\n").unwrap();
     let o = rastro(&["verify", "--fresh", "--dir", d]);

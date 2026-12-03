@@ -170,15 +170,9 @@ impl ServerHandler for Server {
 /// Uma linha por achado, no formato do `rastro search`.
 fn hits_text(hits: &[query::Hit]) -> String {
     if hits.is_empty() {
-        return "(nenhum resultado)".into();
+        return "(nenhum resultado; a busca pede 3 ou mais caracteres)".into();
     }
-    let lines: Vec<_> = hits
-        .iter()
-        .map(|h| {
-            let t = h.text.replace(['\r', '\n'], " ");
-            format!("{}:{}  {}  {t}", h.file, h.line, h.kind)
-        })
-        .collect();
+    let lines: Vec<_> = hits.iter().map(query::Hit::linha).collect();
     lines.join("\n")
 }
 
@@ -202,16 +196,17 @@ fn search_tool() -> Tool {
     let input = json!({
         "type": "object",
         "properties": {
-            "text": {"type": "string", "description": "Frase a buscar em chaves e literais; também prefixo de nome chamado"},
+            "text": {"type": "string", "description": "Trecho a buscar (3+ caracteres) em chaves, literais e linhas de código; também prefixo de nome chamado"},
             "limit": {"type": "integer", "minimum": 1, "description": "Máximo de achados (padrão 20)"},
         },
         "required": ["text"],
     });
     Tool::new(
         "search",
-        "Busca texto (FTS5) em chaves de símbolo e literais e, depois, chamadas cujo nome \
-         começa com o texto (tipo `call`). Uma linha por achado: \
-         `arquivo:linha  tipo  texto`.",
+        "Busca trecho (FTS5 trigram, 3+ caracteres, sem caixa) em chaves de símbolo, literais e \
+         linhas de código e, depois, chamadas cujo nome começa com o texto (tipo `call`). Uma \
+         linha por achado: `arquivo:linha  tipo  texto  (em CHAVE)`, onde CHAVE é a função \
+         que contém a linha.",
         obj(input),
     )
     .with_annotations(ToolAnnotations::new().read_only(true))

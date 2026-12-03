@@ -29,6 +29,19 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
   `--todos` conta frescos, velhos e ausentes; `--limite N` gera em lote.
   Ferramenta MCP `doc` que só lê o cache.
 - `docs/doc.md`: provedores, variáveis, privacidade e cache.
+- `rastro serve [--dir <dir>] [--bind <ip:porta>]`: painel web (símbolos,
+  código morto, busca) e API JSON em `127.0.0.1:7979`. Só GET, filtro de
+  `Host` contra DNS rebinding, aviso fora do loopback.
+- `rastro export-site <dir> --out <pasta> [--com-fonte]`: o mesmo painel
+  como site estático. O corpo das funções só entra com `--com-fonte`.
+- `docs/painel.md`: rotas da API, segurança e site estático.
+- Busca por trecho: `rastro search`, MCP `search` e o painel acham trecho de
+  código, literal e texto do dicionário, sem diferença de maiúscula, e
+  mostram a dona `(em CHAVE)`. Trecho com menos de 3 caracteres recebe aviso
+  no stderr.
+- Painel abre na busca; achado clicável leva ao brief da dona ou da chave.
+  Rota `/api/k/<texto>` e, no site, `data/k/` e `data/busca.js`.
+- `--tema <css>` em `serve` e `export-site`: CSS que sobrepõe o estilo padrão.
 
 ### Alterado
 
@@ -36,6 +49,8 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 - Item de menu sem `U_` liga à User Function de mesmo nome.
 - O schema do índice mudou: o próximo `rastro index` recria o índice.
 - O índice ganhou a tabela `docs`. Reindexar não apaga os docs em cache.
+- O índice ganhou o FTS trigram, as linhas de código e o índice `edges_src`.
+  O próximo `rastro index` recria o índice.
 
 ## [0.1.0] - 2026-11-30
 
