@@ -46,7 +46,12 @@ rastro search MV_RFXDIAS --dir fixtures/advpl
 rastro verify --fresh --dir fixtures/advpl
 rastro dead-code fixtures/advpl
 rastro doc fixtures/advpl --todos
+rastro serve --dir fixtures/advpl
 ```
+
+`rastro serve` abre um painel em `http://127.0.0.1:7979/`. `rastro
+export-site` grava o mesmo painel como site estático
+([docs/painel.md](docs/painel.md)).
 
 `rastro brief U_RFXUSR02 --dir fixtures/advpl` imprime:
 

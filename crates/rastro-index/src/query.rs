@@ -30,7 +30,36 @@ pub struct Hit {
     pub line: i64,
     pub kind: String,
     pub text: String,
+    /// Símbolo do mesmo arquivo cujo intervalo contém a linha, o menor (D-013 FR-003).
+    pub dono: Option<Dono>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dono {
+    pub id: i64,
+    pub key: String,
+    pub kind: String,
+}
+
+/// Trecho mínimo do tokenizer trigram (D-013 FR-002).
+pub const MIN_BUSCA: usize = 3;
+
+impl Hit {
+    /// `arquivo:linha  tipo  texto  (em CHAVE)`: formato do `rastro search` e do MCP.
+    pub fn linha(&self) -> String {
+        let t = self.text.replace(['\r', '\n'], " ");
+        let em = self
+            .dono
+            .as_ref()
+            .map(|d| format!("  (em {})", d.key))
+            .unwrap_or_default();
+        format!("{}:{}  {}  {t}{em}", self.file, self.line, self.kind)
+    }
+}
+
+/// `LEFT JOIN` da dona de `(f.path, <linha>)`.
+const DONO: &str = "LEFT JOIN symbols s ON s.id = (SELECT id FROM symbols
+  WHERE file = f.path AND line <= LINHA AND end_line >= LINHA ORDER BY end_line - line, id LIMIT 1)";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Freshness {
@@ -430,38 +459,105 @@ fn cap(mut out: String) -> String {
     out
 }
 
-/// Busca `text` como frase FTS5 (aspas escapadas: pontuação não quebra a consulta) e,
-/// depois, chamadas cujo nome começa com `text` (D-012 FR-003), tudo dentro de `limit`.
+/// Linha `(path, line, kind, text, s.id, s.key, s.kind)` vira `Hit`.
+fn hit(r: &rusqlite::Row) -> rusqlite::Result<Hit> {
+    Ok(Hit {
+        file: r.get(0)?,
+        line: r.get(1)?,
+        kind: r.get(2)?,
+        text: r.get(3)?,
+        dono: match r.get::<_, Option<i64>>(4)? {
+            Some(id) => Some(Dono {
+                id,
+                key: r.get(5)?,
+                kind: r.get(6)?,
+            }),
+            None => None,
+        },
+    })
+}
+
+/// Todas as linhas do FTS com a dona, para a busca do site estático (D-013 FR-006).
+/// Sem `com_code`, fica de fora `kind = 'code'` (corpo das funções).
+pub fn linhas_fts(conn: &Connection, com_code: bool) -> Result<Vec<Hit>> {
+    let mut st = conn.prepare(&format!(
+        "SELECT f.path, fts.line, fts.kind, fts.text, s.id, s.key, s.kind
+         FROM fts JOIN files f ON f.id = fts.file {}
+         WHERE ?1 OR fts.kind <> 'code' ORDER BY f.path, fts.line",
+        DONO.replace("LINHA", "fts.line")
+    ))?;
+    let v = st
+        .query_map([com_code], hit)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(v)
+}
+
+/// Busca `text` como frase FTS5 trigram (substring sem diferença de caixa; aspas escapadas)
+/// e, depois, chamadas cujo nome começa com `text` (D-012 FR-003), tudo dentro de `limit`.
+/// Menos de `MIN_BUSCA` caracteres: vazio (D-013 FR-002).
 pub fn search(conn: &Connection, text: &str, limit: usize) -> Result<Vec<Hit>> {
+    if text.trim().chars().count() < MIN_BUSCA {
+        return Ok(vec![]);
+    }
     let phrase = format!("\"{}\"", text.replace('"', "\"\""));
-    let hit = |r: &rusqlite::Row| {
-        Ok(Hit {
-            file: r.get(0)?,
-            line: r.get(1)?,
-            kind: r.get(2)?,
-            text: r.get(3)?,
-        })
-    };
-    let mut st = conn.prepare(
-        "SELECT f.path, fts.line, fts.kind, fts.text FROM fts JOIN files f ON f.id = fts.file
+    let mut st = conn.prepare(&format!(
+        "SELECT f.path, fts.line, fts.kind, fts.text, s.id, s.key, s.kind
+         FROM fts JOIN files f ON f.id = fts.file {}
          WHERE fts MATCH ?1 ORDER BY fts.rank, f.path, fts.line LIMIT ?2",
-    )?;
+        DONO.replace("LINHA", "fts.line")
+    ))?;
     let mut v: Vec<Hit> = st
         .query_map(params![phrase, limit as i64], hit)?
         .collect::<rusqlite::Result<_>>()?;
     let prefix = text.trim().to_uppercase();
-    if v.len() < limit && !prefix.is_empty() {
+    if v.len() < limit {
         // Faixa de prefixo sobre `edges.dst` (maiúsculas): usa o índice `edges_dst`.
-        let mut st = conn.prepare(
-            "SELECT f.path, e.line, 'call', e.dst FROM edges e JOIN files f ON f.id = e.file
+        let mut st = conn.prepare(&format!(
+            "SELECT f.path, e.line, 'call', e.dst, s.id, s.key, s.kind
+             FROM edges e JOIN files f ON f.id = e.file {}
              WHERE e.dst >= ?1 AND e.dst < ?1 || char(1114111) AND e.kind IN ('call', 'execauto')
              GROUP BY f.path, e.line, e.dst ORDER BY f.path, e.line, e.dst LIMIT ?2",
-        )?;
+            DONO.replace("LINHA", "e.line")
+        ))?;
         let rest = (limit - v.len()) as i64;
         for h in st.query_map(params![prefix, rest], hit)? {
             v.push(h?);
         }
     }
+    Ok(v)
+}
+
+/// Símbolo do índice, para listas e para o painel (D-011).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Simbolo {
+    pub id: i64,
+    pub kind: String,
+    pub name: String,
+    pub key: String,
+    pub file: String,
+    pub line: i64,
+    pub end_line: i64,
+}
+
+/// Todos os símbolos (ordem: chave, arquivo, linha) ou só o de `id`.
+pub fn simbolos(conn: &Connection, id: Option<i64>) -> Result<Vec<Simbolo>> {
+    let mut st = conn.prepare(
+        "SELECT id, kind, name, key, file, line, end_line FROM symbols
+         WHERE ?1 IS NULL OR id = ?1 ORDER BY key, file, line",
+    )?;
+    let v = st
+        .query_map([id], |r| {
+            Ok(Simbolo {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                name: r.get(2)?,
+                key: r.get(3)?,
+                file: r.get(4)?,
+                line: r.get(5)?,
+                end_line: r.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(v)
 }
 

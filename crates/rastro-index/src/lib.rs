@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS edges(src INTEGER, dst TEXT NOT NULL, kind TEXT NOT N
   file INTEGER NOT NULL, line INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, kind);
 CREATE INDEX IF NOT EXISTS edges_file ON edges(file);
+CREATE INDEX IF NOT EXISTS edges_src ON edges(src);
 CREATE TABLE IF NOT EXISTS warnings(kind TEXT NOT NULL, prefix TEXT NOT NULL, keys TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS dict_attrs(symbol INTEGER NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS dict_attrs_symbol ON dict_attrs(symbol);
@@ -38,7 +39,8 @@ CREATE TABLE IF NOT EXISTS usage(file INTEGER NOT NULL, rotina TEXT NOT NULL, fo
 CREATE INDEX IF NOT EXISTS usage_rotina ON usage(rotina);
 CREATE TABLE IF NOT EXISTS docs(key TEXT NOT NULL, file TEXT NOT NULL, hash TEXT NOT NULL,
   modelo TEXT NOT NULL, texto TEXT NOT NULL, criado TEXT NOT NULL, PRIMARY KEY(key, file));
-CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(text, kind UNINDEXED, file UNINDEXED, line UNINDEXED);
+CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(text, kind UNINDEXED, file UNINDEXED, line UNINDEXED,
+  tokenize='trigram');
 ";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -227,7 +229,15 @@ pub fn index_full(dir: &Path, dict: Option<&Path>, uso: Option<&Path>) -> Result
                 forget(&tx, id, &rel)?;
             }
         }
-        store(&tx, &rel, &hash, &rastro_parser::parse_bytes(&raw), &rules)?;
+        let text = rastro_parser::decode(&raw).0;
+        store(
+            &tx,
+            &rel,
+            &hash,
+            &rastro_parser::parse_bytes(&raw),
+            &text,
+            &rules,
+        )?;
     }
     let dict = match dict {
         Some(d) => Some(set_meta_path(&tx, "dict", d)?),
@@ -381,7 +391,14 @@ fn key_scope(name: &str, kind: FuncKind, scope: &Scope, rel: &str) -> (String, S
     }
 }
 
-fn store(tx: &Connection, rel: &str, hash: &str, ir: &FileIr, rules: &Rules) -> Result<()> {
+fn store(
+    tx: &Connection,
+    rel: &str,
+    hash: &str,
+    ir: &FileIr,
+    text: &str,
+    rules: &Rules,
+) -> Result<()> {
     let enc = enc_name(ir.encoding);
     tx.execute(
         "INSERT INTO files(path, hash, encoding) VALUES (?1, ?2, ?3)",
@@ -413,8 +430,17 @@ fn store(tx: &Connection, rel: &str, hash: &str, ir: &FileIr, rules: &Rules) -> 
             statics.insert(f.name.as_str(), key);
         }
     }
+    let mut gravados = std::collections::HashSet::new();
     for s in &ir.strings {
         fts.execute(params![s.value, "string", fid, s.line])?;
+        gravados.insert((s.line, s.value.as_str()));
+    }
+    // D-013: cada linha aparada com 3+ caracteres, para busca por trecho (trigram).
+    for (n, l) in text.lines().enumerate() {
+        let (l, n) = (l.trim(), n as u32 + 1);
+        if l.chars().count() >= 3 && !gravados.contains(&(n, l)) {
+            fts.execute(params![l, "code", fid, n])?;
+        }
     }
     let mut edge = tx.prepare_cached(
         "INSERT INTO edges(src, dst, kind, file, line) VALUES (?1, ?2, ?3, ?4, ?5)",

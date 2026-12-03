@@ -217,10 +217,19 @@ rastro brief U_RFXDIC03 --dir fixtures/advpl
 rastro search <texto> [--dir <dir>] [--limit N]
 ```
 
-Busca o texto nas chaves de símbolo e nos literais dos fontes (FTS5) e nas
-chamadas de função cujo nome começa pelo texto (tipo `call`). Imprime uma
-linha por achado: `arquivo:linha  tipo  texto`. `--limit` corta o número
-de achados (padrão 20).
+Busca um trecho de texto, sem diferença de maiúscula, em:
+
+- chaves de símbolo e literais (`string`);
+- linhas de código (`code`), inclusive comentário;
+- títulos e descrições do dicionário (`dict`), se o índice tem `--dict`;
+- chamadas de função cujo nome começa pelo texto (`call`).
+
+Imprime uma linha por achado: `arquivo:linha  tipo  texto  (em DONA)`. A
+dona é o símbolo que contém a linha. Fora de função, a linha não tem
+`(em ...)`. `--limit` corta o número de achados (padrão 20).
+
+O trecho precisa de 3 ou mais caracteres. Com menos, o comando escreve
+`digite 3 ou mais caracteres` no stderr e sai com 0.
 
 | Código | Significado |
 |---|---|
@@ -228,12 +237,12 @@ de achados (padrão 20).
 | 2 | uso errado, índice ausente ou erro de banco |
 
 ```bash
-rastro search SA1 --dir fixtures/advpl --limit 2
+rastro search "nA + nB" --dir fixtures/advpl --limit 2
 ```
 
 ```
-alias_campo.prw:7  string  SA1
-alias_campo.prw:9  string  SA1
+command_translate.prw:16  code  Return nA + nB  (em U_RFXCMD02)
+static_function.prw:9  code  Return nA + nB  (em FSOMA@static_function.prw)
 ```
 
 Chamadas por prefixo do nome:
@@ -326,6 +335,33 @@ cache e lote: [doc.md](doc.md). Não altera nenhum fonte.
 | 0 | doc impresso ou lote concluído |
 | 1 | símbolo ausente ou ambíguo, sem `RASTRO_LLM`, ou erro do provedor |
 | 2 | uso errado, config inválida, índice ausente ou fonte alterado desde o índice |
+
+## rastro serve
+
+```
+rastro serve [--dir <dir>] [--bind <ip:porta>] [--tema <css>]
+```
+
+Painel web e API JSON sobre o índice de `<dir>` (padrão: a pasta atual), em
+`http://127.0.0.1:7979/`. Não tem autenticação. `--bind` fora do loopback
+mostra aviso no stderr. Rotas, segurança e site estático: [painel.md](painel.md).
+
+Sai com código 2 em uso errado, índice ausente ou porta ocupada.
+
+## rastro export-site
+
+```
+rastro export-site <dir> --out <pasta> [--com-fonte] [--tema <css>]
+```
+
+Grava o painel como site estático em `<pasta>`. A pasta precisa estar vazia
+ou não existir. O corpo das funções só entra com `--com-fonte`. Imprime
+`Símbolos: N`. Detalhes: [painel.md](painel.md).
+
+| Código | Significado |
+|---|---|
+| 0 | site gravado |
+| 2 | uso errado, índice ausente, pasta com conteúdo, fonte alterado desde o índice ou erro ao gravar |
 
 ## rastro mcp
 

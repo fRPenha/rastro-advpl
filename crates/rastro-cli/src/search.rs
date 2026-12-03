@@ -19,11 +19,14 @@ pub fn run(args: &[String]) -> i32 {
         Ok(c) => c,
         Err(e) => return crate::erro(e),
     };
+    if text.trim().chars().count() < query::MIN_BUSCA {
+        eprintln!("digite {} ou mais caracteres", query::MIN_BUSCA);
+        return 0;
+    }
     match query::search(&conn, text, limit) {
         Ok(hits) => {
             for h in hits {
-                let t = h.text.replace(['\r', '\n'], " ");
-                println!("{}:{}  {}  {t}", h.file, h.line, h.kind);
+                println!("{}", h.linha());
             }
             0
         }
