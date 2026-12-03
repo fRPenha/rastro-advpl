@@ -57,6 +57,8 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
 - `rastro index` não desce mais em pasta oculta (`.git`, `.claude` e outras;
   antes só pulava `.rastro`). Worktrees em `.claude/worktrees/` duplicavam os fontes.
+- `rastro index` respeita `.gitignore` e `.ignore` (crate `ignore`), mesmo fora de
+  repositório git.
 - `rastro dead-code` mostra até 100 candidatos por padrão, do nível alto ao
   baixo, e diz quantos ficaram de fora. Use `--limit 0` para a lista
   inteira.
