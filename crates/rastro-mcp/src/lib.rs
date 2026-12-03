@@ -1,7 +1,8 @@
 //! Servidor MCP por stdio sobre `<dir>/.rastro/index.db` (P8): ferramentas `brief`, `search`,
-//! `query`, `dead_code` (D-009) e `doc` (D-010, só lê o cache). A conexão é só leitura (D6-1); o servidor nunca escreve no índice (RB-004).
+//! `query`, `dead_code` (D-009), `doc` (D-010, só lê o cache) e `impacto`, `caminho`, `hubs`
+//! (D-014). A conexão é só leitura (D6-1); o servidor nunca escreve no índice (RB-004).
 
-use rastro_index::{dead, query};
+use rastro_index::{dead, grafo, query};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -81,6 +82,9 @@ impl Server {
             query_tool(&schema(&conn)?),
             dead_tool(),
             doc_tool(),
+            impacto_tool(),
+            caminho_tool(),
+            hubs_tool(),
         ];
         let dir = db
             .parent()
@@ -100,6 +104,13 @@ impl Server {
             args.get(k)
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| ErrorData::invalid_params(format!("falta `{k}` (texto)"), None))
+        };
+        // Inteiro opcional >= 0; ausente = padrão.
+        let num = |k: &str, padrao: usize| match args.get(k) {
+            None => Ok(padrao),
+            Some(v) => v.as_u64().map(|n| n as usize).ok_or_else(|| {
+                ErrorData::invalid_params(format!("`{k}` é inteiro maior ou igual a 0"), None)
+            }),
         };
         let out = match name {
             "brief" => query::brief(&conn, text("symbol")?).map_err(|e| e.to_string()),
@@ -125,10 +136,36 @@ impl Server {
                         ErrorData::invalid_params("`nivel` é alto, medio ou baixo", None)
                     })?,
                 };
+                let limit = num("limit", 100)?;
+                let resumo = args.get("resumo").and_then(|v| v.as_bool()) == Some(true);
                 dead::dead(&conn, &self.dir)
-                    .map(|d| dead::text(&d, min))
+                    .map(|d| {
+                        if resumo {
+                            dead::resumo(&d, min)
+                        } else {
+                            dead::text(&d, min, limit)
+                        }
+                    })
                     .map_err(|e| e.to_string())
             }
+            "impacto" => {
+                let (niveis, limit) = (num("niveis", 2)?, num("limit", 30)?);
+                grafo::impacto(&conn, text("symbol")?, niveis as i64)
+                    .map(|i| grafo::impacto_text(&i, limit))
+                    .map_err(|e| e.to_string())
+            }
+            "caminho" => {
+                let (a, b, max) = (text("from")?, text("to")?, num("max", 10)?);
+                grafo::caminho(&conn, a, b, max)
+                    .map(|v| match v {
+                        Some(v) => grafo::caminho_text(&v),
+                        None => format!("sem caminho de {a} até {b} em até {max} salto(s)"),
+                    })
+                    .map_err(|e| e.to_string())
+            }
+            "hubs" => grafo::hubs(&conn, num("top", 20)?)
+                .map(|v| grafo::hubs_text(&v))
+                .map_err(|e| e.to_string()),
             _ => {
                 return Err(ErrorData::invalid_params(
                     format!("ferramenta `{name}` não existe"),
@@ -184,9 +221,8 @@ fn brief_tool() -> Tool {
     });
     Tool::new(
         "brief",
-        "Resumo em Markdown de um símbolo ADVPL/TLPP: onde está, quem chama, o que chama, \
-         parâmetros MV_ e tabelas. Sem código-fonte. Nome ambíguo lista as candidatas. Nome não \
-         definido nos fontes (rotina padrão, tabela): lista quem o usa.",
+        "Resumo de um símbolo ADVPL/TLPP: local, chamadores, chamadas, MV_ e tabelas. Nome \
+         ambíguo lista candidatas; nome sem definição (rotina padrão, tabela) lista quem usa.",
         obj(input),
     )
     .with_annotations(ToolAnnotations::new().read_only(true))
@@ -196,17 +232,15 @@ fn search_tool() -> Tool {
     let input = json!({
         "type": "object",
         "properties": {
-            "text": {"type": "string", "description": "Trecho a buscar (3+ caracteres) em chaves, literais e linhas de código; também prefixo de nome chamado"},
+            "text": {"type": "string", "description": "Trecho (3+ caracteres)"},
             "limit": {"type": "integer", "minimum": 1, "description": "Máximo de achados (padrão 20)"},
         },
         "required": ["text"],
     });
     Tool::new(
         "search",
-        "Busca trecho (FTS5 trigram, 3+ caracteres, sem caixa) em chaves de símbolo, literais e \
-         linhas de código e, depois, chamadas cujo nome começa com o texto (tipo `call`). Uma \
-         linha por achado: `arquivo:linha  tipo  texto  (em CHAVE)`, onde CHAVE é a função \
-         que contém a linha.",
+        "Busca trecho, sem caixa, em chaves, literais, linhas de código e prefixo de chamada. \
+         Linha: `arquivo:linha  tipo  texto  (em FUNÇÃO)`.",
         obj(input),
     )
     .with_annotations(ToolAnnotations::new().read_only(true))
@@ -215,13 +249,67 @@ fn search_tool() -> Tool {
 fn dead_tool() -> Tool {
     let input = json!({
         "type": "object",
-        "properties": {"nivel": {"type": "string", "enum": ["alto", "medio", "baixo"], "description": "Nível mínimo de confiança (padrão baixo: todos)"}},
+        "properties": {
+            "nivel": {"type": "string", "enum": ["alto", "medio", "baixo"], "description": "Nível mínimo (padrão baixo)"},
+            "limit": {"type": "integer", "minimum": 0, "description": "Máximo de itens (padrão 100; 0 = todos)"},
+            "resumo": {"type": "boolean", "description": "Só contagens"},
+        },
     });
     Tool::new(
         "dead_code",
-        "Candidatos a código morto: User Function e Static Function sem chamador em fontes, \
-         dicionário e menu. Cada um tem nível (alto, médio, baixo) e motivo. Rotina com execução \
-         no log de uso (`rastro index --uso`) sai da lista. Markdown agrupado por nível.",
+        "Código morto: User e Static Function sem chamador em fontes, dicionário e menu, com \
+         nível e motivo. Rotina executada no log de uso sai da lista.",
+        obj(input),
+    )
+    .with_annotations(ToolAnnotations::new().read_only(true))
+}
+
+fn impacto_tool() -> Tool {
+    let input = json!({
+        "type": "object",
+        "properties": {
+            "symbol": {"type": "string", "description": "Função (U_NOME, NOME@arquivo), tabela, campo ou MV_"},
+            "niveis": {"type": "integer", "minimum": 1, "description": "Níveis de chamadores (padrão 2)"},
+            "limit": {"type": "integer", "minimum": 0, "description": "Itens por nível (padrão 30; 0 = todos)"},
+        },
+        "required": ["symbol"],
+    });
+    Tool::new(
+        "impacto",
+        "Quem é afetado se o símbolo mudar: nível 1 = usos diretos, seguintes = chamadores \
+         desses. Com arquivo:linha.",
+        obj(input),
+    )
+    .with_annotations(ToolAnnotations::new().read_only(true))
+}
+
+fn caminho_tool() -> Tool {
+    let input = json!({
+        "type": "object",
+        "properties": {
+            "from": {"type": "string", "description": "Função de origem"},
+            "to": {"type": "string", "description": "Função, tabela, campo ou MV_ de destino"},
+            "max": {"type": "integer", "minimum": 1, "description": "Máximo de saltos (padrão 10)"},
+        },
+        "required": ["from", "to"],
+    });
+    Tool::new(
+        "caminho",
+        "Menor cadeia de chamadas de uma função até outra função, tabela, campo ou MV_, com \
+         arquivo:linha.",
+        obj(input),
+    )
+    .with_annotations(ToolAnnotations::new().read_only(true))
+}
+
+fn hubs_tool() -> Tool {
+    let input = json!({
+        "type": "object",
+        "properties": {"top": {"type": "integer", "minimum": 1, "description": "Quantos (padrão 20)"}},
+    });
+    Tool::new(
+        "hubs",
+        "Funções mais chamadas: onde uma mudança tem maior impacto.",
         obj(input),
     )
     .with_annotations(ToolAnnotations::new().read_only(true))
@@ -235,33 +323,40 @@ fn doc_tool() -> Tool {
     });
     Tool::new(
         "doc",
-        "Documentação de uma função ou método, gerada por LLM e guardada no índice \
-         (`rastro doc`). Diz se está fresca ou velha (fonte mudou). Não chama o LLM: sem doc em \
-         cache, diz o comando que gera.",
+        "Doc de função ou método gerada por `rastro doc` e guardada no índice; diz se ficou \
+         velha. Não chama LLM.",
         obj(input),
     )
     .with_annotations(ToolAnnotations::new().read_only(true))
 }
 
-/// `CREATE` das tabelas do índice, sem as tabelas internas do FTS5.
+/// Tabelas do índice como `nome(col, …)`, sem as internas do FTS5: o `CREATE` inteiro custa
+/// tokens em toda sessão MCP.
 fn schema(conn: &Connection) -> rusqlite::Result<String> {
     let mut st = conn.prepare(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL
-         AND name NOT LIKE 'fts\\_%' ESCAPE '\\' ORDER BY name",
+        "SELECT t, group_concat(c, ', ') FROM (
+           SELECT m.name AS t, p.name AS c FROM sqlite_master m, pragma_table_info(m.name) p
+            WHERE m.type = 'table' AND m.sql IS NOT NULL AND m.name NOT LIKE 'fts\\_%' ESCAPE '\\'
+            ORDER BY m.name, p.cid)
+          GROUP BY t ORDER BY t",
     )?;
-    let rows = st.query_map([], |r| r.get::<_, String>(0))?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.join(";\n"))
+    let rows = st.query_map([], |r| {
+        Ok(format!(
+            "{}({})",
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.join("\n"))
 }
 
 fn query_tool(schema: &str) -> Tool {
     let desc = format!(
-        "SQL só leitura (SQLite) no índice do Rastro. Escrita volta erro. Devolve no máximo \
-         {MAX_ROWS} linhas, colunas separadas por TAB, com cabeçalho.\n\nSchema:\n{schema};\n\n\
-         Exemplos:\n\
-         SELECT key, kind, file, line FROM symbols WHERE name = 'MATA010';\n\
-         SELECT dst, count(*) AS n FROM edges WHERE kind = 'call' GROUP BY dst ORDER BY n DESC LIMIT 10;\n\
-         SELECT f.path, e.line FROM edges e JOIN files f ON f.id = e.file WHERE e.dst = 'MATA410';\n\n\
-         `edges.file` e `fts.file` guardam `files.id`."
+        "SELECT (SQLite, só leitura) no índice. Até {MAX_ROWS} linhas, TAB, com cabeçalho.\n\
+         Tabelas:\n{schema}\n\
+         edges.src = symbols.id; edges.file e fts.file = files.id; edges.kind: call, method, \
+         table, field, include, param, dynamic, execauto, menu.\n\
+         Ex.: SELECT f.path, e.line FROM edges e JOIN files f ON f.id = e.file WHERE e.dst = 'MATA410';"
     );
     let input = json!({
         "type": "object",

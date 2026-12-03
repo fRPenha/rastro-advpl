@@ -1,3 +1,4 @@
 target/
 .rastro/
 corpus/
+.nomos/

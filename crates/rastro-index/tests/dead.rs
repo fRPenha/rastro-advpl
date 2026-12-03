@@ -44,7 +44,7 @@ fn sem_uso_static_alto_e_user_medio() {
     for k in ["FSOMA@static_function.prw", "U_RFXUSR02", "U_RFXPEX01"] {
         assert_eq!(nivel(&d, k), None, "{k}");
     }
-    let t = dead::text(&d, Nivel::Baixo);
+    let t = dead::text(&d, Nivel::Baixo, 0);
     assert!(
         t.contains("- `U_RFXMOR01` (morto.prw:5): sem chamador em fontes; dicionário e menu não indexados; sem log de uso"),
         "{t}"
@@ -54,9 +54,17 @@ fn sem_uso_static_alto_e_user_medio() {
         "{t}"
     );
     // Filtro por nível mínimo.
-    assert!(!dead::text(&d, Nivel::Alto).contains("U_RFXMOR01"));
-    let j = dead::json(&d, Nivel::Alto);
-    assert!(j.lines().all(|l| l.contains(r#""nivel":"alto""#)), "{j}");
+    assert!(!dead::text(&d, Nivel::Alto, 0).contains("U_RFXMOR01"));
+    let j = dead::json(&d, Nivel::Alto, 0);
+    let (itens, resumo) = j.trim_end().rsplit_once('\n').unwrap();
+    assert!(
+        itens.lines().all(|l| l.contains(r#""nivel":"alto""#)),
+        "{j}"
+    );
+    assert!(
+        !resumo.contains(r#""nivel""#) && resumo.contains(r#""total":1"#),
+        "{j}"
+    );
 }
 
 #[test]
@@ -85,7 +93,7 @@ fn uso_real_tira_da_lista_e_sobe_o_resto() {
         "{}",
         c.motivo
     );
-    assert!(dead::text(&d, Nivel::Baixo).contains("Com uso real: 1\n"));
+    assert!(dead::text(&d, Nivel::Baixo, 0).contains("Com uso real: 1\n"));
 }
 
 #[test]
@@ -116,5 +124,25 @@ fn padrao_de_entrada_exclui() {
     let d = run(&src);
     assert_eq!(nivel(&d, "U_RFXPE01"), None);
     assert_eq!(d.entradas, 1);
-    assert!(dead::text(&d, Nivel::Baixo).contains("Excluídos por padrão de entrada: 1\n"));
+    assert!(dead::text(&d, Nivel::Baixo, 0).contains("Excluídos por padrão de entrada: 1\n"));
+}
+
+#[test]
+fn anotacao_tlpp_exclui() {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dc_anot");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(
+        base.join("anot.tlpp"),
+        "#include \"tlpp-probat.th\"\n\n@TestFixture(target=\"U_SOLTA\")\n\nuser function TALGO()\nreturn\n\n\
+         @Get(endpoint=\"/x\",\n     description=\"y\")\nuser function RGET()\nreturn .T.\n\n\
+         user function SOLTA()\nreturn .T.\n",
+    )
+    .unwrap();
+    rastro_index::index(&base).unwrap();
+    let d = run(&base);
+    assert_eq!(d.anotadas, 2, "{:?}", d.list);
+    assert!(nivel(&d, "U_TALGO").is_none() && nivel(&d, "U_RGET").is_none());
+    assert!(nivel(&d, "U_SOLTA").is_some(), "{:?}", d.list);
+    assert!(dead::text(&d, Nivel::Baixo, 0).contains("Excluídos por anotação TLPP: 2"));
 }

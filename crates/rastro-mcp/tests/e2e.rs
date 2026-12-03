@@ -55,11 +55,23 @@ async fn lista_as_ferramentas_com_schema_na_query() {
     let tools = c.list_all_tools().await.unwrap();
     let mut names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
     names.sort();
-    assert_eq!(names, ["brief", "dead_code", "doc", "query", "search"]);
+    assert_eq!(
+        names,
+        [
+            "brief",
+            "caminho",
+            "dead_code",
+            "doc",
+            "hubs",
+            "impacto",
+            "query",
+            "search"
+        ]
+    );
     let q = tools.iter().find(|t| t.name == "query").unwrap();
     let desc = q.description.as_deref().unwrap();
-    assert!(desc.contains("CREATE TABLE symbols"), "{desc}");
-    assert!(desc.contains("CREATE TABLE edges"), "{desc}");
+    assert!(desc.contains("symbols(id, kind, name"), "{desc}");
+    assert!(desc.contains("edges(src, dst, kind"), "{desc}");
     assert!(!desc.contains("fts_data"), "{desc}");
     c.cancel().await.unwrap();
 }
@@ -186,14 +198,19 @@ async fn dead_code_igual_ao_cli() {
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     assert_eq!(
         text(&r),
-        rastro_index::dead::text(&d, rastro_index::dead::Nivel::Baixo)
+        rastro_index::dead::text(&d, rastro_index::dead::Nivel::Baixo, 100)
     );
     let r = call(&c, "dead_code", serde_json::json!({"nivel": "alto"})).await;
     assert_eq!(
         text(&r),
-        rastro_index::dead::text(&d, rastro_index::dead::Nivel::Alto)
+        rastro_index::dead::text(&d, rastro_index::dead::Nivel::Alto, 100)
     );
     assert!(!text(&r).contains("## Baixo"));
+    let r = call(&c, "dead_code", serde_json::json!({"resumo": true})).await;
+    assert_eq!(
+        text(&r),
+        rastro_index::dead::resumo(&d, rastro_index::dead::Nivel::Baixo)
+    );
     let r = c
         .call_tool(
             CallToolRequestParams::new("dead_code").with_arguments(
@@ -231,5 +248,34 @@ async fn doc_le_so_o_cache() {
     .await;
     let t = text(&r);
     assert!(t.contains("(fresco)") && t.contains("DOC DE TESTE"), "{t}");
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn impacto_caminho_hubs_iguais_ao_nucleo() {
+    use rastro_index::grafo;
+    let db = indexed("mcp_grafo");
+    let dir = db.parent().unwrap().parent().unwrap();
+    let conn = rastro_index::query::open(dir).unwrap();
+    let c = client(&db).await;
+    let r = call(&c, "impacto", serde_json::json!({"symbol": "sa1"})).await;
+    let want = grafo::impacto_text(&grafo::impacto(&conn, "sa1", 2).unwrap(), 30);
+    assert!(want.contains("U_RFXTAB01"), "{want}");
+    assert_eq!(text(&r), want);
+    let r = call(
+        &c,
+        "caminho",
+        serde_json::json!({"from": "U_RFXTAB01", "to": "SA1"}),
+    )
+    .await;
+    let v = grafo::caminho(&conn, "U_RFXTAB01", "SA1", 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(text(&r), grafo::caminho_text(&v));
+    let r = call(&c, "hubs", serde_json::json!({"top": 3})).await;
+    assert_eq!(text(&r), grafo::hubs_text(&grafo::hubs(&conn, 3).unwrap()));
+    // Não encontrado volta como erro da ferramenta, não do protocolo.
+    let r = call(&c, "impacto", serde_json::json!({"symbol": "NADAXYZ"})).await;
+    assert_eq!(r.is_error, Some(true), "{}", text(&r));
     c.cancel().await.unwrap();
 }
