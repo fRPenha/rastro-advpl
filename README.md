@@ -159,4 +159,4 @@ Fontes reais de teste ficam em `corpus/`, que o git ignora. Veja
 
 ## Licença
 
-MIT ou Apache-2.0, à sua escolha. Veja `LICENSE-MIT` e `LICENSE-APACHE`.
+O Rastro tem licença dupla: MIT OR Apache-2.0. Quem usa o código segue a que preferir. Os textos estão em `LICENSE-MIT` e `LICENSE-APACHE`.
