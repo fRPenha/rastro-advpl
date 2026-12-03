@@ -262,3 +262,19 @@ fn schema_anterior_forca_reindex_completo() {
     assert!(col(&c, "SELECT path FROM files WHERE path = 'fantasma.prw'").is_empty());
     assert!(rastro_index::query::fresh(&dir).unwrap().is_fresh());
 }
+
+#[test]
+fn pasta_oculta_nao_entra() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pasta_oculta");
+    let _ = std::fs::remove_dir_all(&dir);
+    let wt = dir.join(".claude/worktrees/x");
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::create_dir_all(dir.join("fontes")).unwrap();
+    let src = "User Function A()\nReturn\n";
+    std::fs::write(dir.join("fontes/a.prw"), src).unwrap();
+    std::fs::write(wt.join("a.prw"), src).unwrap();
+    let mut list = vec![];
+    rastro_index::sources(&dir, &mut list);
+    assert_eq!(list.len(), 1);
+    assert!(list[0].0.ends_with("fontes/a.prw"));
+}

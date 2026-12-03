@@ -64,7 +64,8 @@ pub struct Report {
     pub uso_avisos: Vec<String>,
 }
 
-/// Fontes sob `dir` em ordem estável, sem descer em `.rastro`.
+/// Fontes sob `dir` em ordem estável, sem descer em pasta oculta (`.rastro`, `.git`, `.claude`
+/// com worktrees que duplicariam os fontes).
 pub fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return eprintln!("aviso: diretório ilegível");
@@ -75,7 +76,7 @@ pub fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
         let Ok(ft) = e.file_type() else { continue };
         let path = e.path();
         if ft.is_dir() {
-            if e.file_name() != ".rastro" {
+            if !e.file_name().to_string_lossy().starts_with('.') {
                 sources(&path, out);
             }
         } else if ft.is_file() {
