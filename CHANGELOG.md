@@ -3,10 +3,28 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
-## [Não publicado]
+## [0.1.0] - 2026-12-03
+
+Primeira versão pública.
 
 ### Adicionado
 
+- Parser próprio de ADVPL/TLPP: decode UTF-8 e cp1252, diretivas `#include`,
+  `#if`, `#command`/`#translate`, `BeginSQL` e classes TLPP.
+- `rastro index <dir>`: índice SQLite incremental (hash blake3) em
+  `<dir>/.rastro/index.db`, com busca FTS5 e motor de regras em TOML.
+- `rastro brief <símbolo>`: resumo Markdown com definição, chamadores e chamados.
+  Símbolo externo (função padrão, tabela, campo, `MV_`) mostra quem o usa.
+- `rastro search <texto>`: busca nos fontes indexados, inclusive chamadas por
+  prefixo do nome.
+- Avisos do `rastro index` (colisão de nome) no stderr; o stdout traz a contagem.
+- Índice compacto: arestas e FTS guardam o id do arquivo. Índice de versão
+  anterior é recriado no próximo `rastro index`.
+- `rastro verify --fresh`: confere se o índice está em dia com os fontes e as regras.
+- `rastro mcp`: servidor MCP por stdio, só leitura, com as ferramentas
+  `brief`, `search` e `query` (SQL só leitura).
+- `rastro bench <dir>`: mede o parser num diretório de fontes.
+- Instaladores `curl | sh` (Linux, macOS) e `irm | iex` (Windows).
 - `rastro impacto <símbolo>`: quem é afetado por uma mudança, por nível
   (`--niveis`, padrão 2; `--limit` por nível, padrão 30). Nível 1 inclui
   tabela, campo, `MV_` e dicionário; avisa quando há chamada dinâmica.
@@ -68,26 +86,3 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 - O índice ganhou a tabela `docs`. Reindexar não apaga os docs em cache.
 - O índice ganhou o FTS trigram, as linhas de código e o índice `edges_src`.
   O próximo `rastro index` recria o índice.
-
-## [0.1.0] - 2026-11-30
-
-Primeira versão pública.
-
-### Adicionado
-
-- Parser próprio de ADVPL/TLPP: decode UTF-8 e cp1252, diretivas `#include`,
-  `#if`, `#command`/`#translate`, `BeginSQL` e classes TLPP.
-- `rastro index <dir>`: índice SQLite incremental (hash blake3) em
-  `<dir>/.rastro/index.db`, com busca FTS5 e motor de regras em TOML.
-- `rastro brief <símbolo>`: resumo Markdown com definição, chamadores e chamados.
-  Símbolo externo (função padrão, tabela, campo, `MV_`) mostra quem o usa.
-- `rastro search <texto>`: busca nos fontes indexados, inclusive chamadas por
-  prefixo do nome.
-- Avisos do `rastro index` (colisão de nome) no stderr; o stdout traz a contagem.
-- Índice compacto: arestas e FTS guardam o id do arquivo. Índice de versão
-  anterior é recriado no próximo `rastro index`.
-- `rastro verify --fresh`: confere se o índice está em dia com os fontes e as regras.
-- `rastro mcp`: servidor MCP por stdio, só leitura, com as ferramentas
-  `brief`, `search` e `query` (SQL só leitura).
-- `rastro bench <dir>`: mede o parser num diretório de fontes.
-- Instaladores `curl | sh` (Linux, macOS) e `irm | iex` (Windows).
