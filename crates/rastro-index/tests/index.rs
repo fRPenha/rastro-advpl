@@ -278,3 +278,19 @@ fn pasta_oculta_nao_entra() {
     assert_eq!(list.len(), 1);
     assert!(list[0].0.ends_with("fontes/a.prw"));
 }
+
+#[test]
+fn gitignore_respeitado() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gitignore");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("_util")).unwrap();
+    std::fs::create_dir_all(dir.join("fontes")).unwrap();
+    let src = "User Function A()\nReturn\n";
+    std::fs::write(dir.join(".gitignore"), "_util/\n").unwrap();
+    std::fs::write(dir.join("fontes/a.prw"), src).unwrap();
+    std::fs::write(dir.join("_util/b.prw"), src).unwrap();
+    let mut list = vec![];
+    rastro_index::sources(&dir, &mut list);
+    assert_eq!(list.len(), 1);
+    assert!(list[0].0.ends_with("fontes/a.prw"));
+}

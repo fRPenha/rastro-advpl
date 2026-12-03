@@ -64,29 +64,28 @@ pub struct Report {
     pub uso_avisos: Vec<String>,
 }
 
-/// Fontes sob `dir` em ordem estável, sem descer em pasta oculta (`.rastro`, `.git`, `.claude`
-/// com worktrees que duplicariam os fontes).
+/// Fontes sob `dir` em ordem estável. Não desce em pasta oculta (`.rastro`, `.git`, `.claude`
+/// com worktrees que duplicariam os fontes) e respeita `.gitignore` e `.ignore`.
 pub fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return eprintln!("aviso: diretório ilegível");
-    };
-    let mut entries: Vec<_> = rd.filter_map(std::result::Result::ok).collect();
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
-        let Ok(ft) = e.file_type() else { continue };
-        let path = e.path();
-        if ft.is_dir() {
-            if !e.file_name().to_string_lossy().starts_with('.') {
-                sources(&path, out);
-            }
-        } else if ft.is_file() {
-            let ext = path
-                .extension()
-                .and_then(|x| x.to_str())
-                .map(str::to_lowercase);
-            if let Some(ext) = ext.filter(|x| EXTS.contains(&x.as_str())) {
-                out.push((path, ext));
-            }
+    let walk = ignore::WalkBuilder::new(dir)
+        .require_git(false)
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .build();
+    for e in walk {
+        let Ok(e) = e else {
+            eprintln!("aviso: diretório ilegível");
+            continue;
+        };
+        if !e.file_type().is_some_and(|t| t.is_file()) {
+            continue;
+        }
+        let ext = e
+            .path()
+            .extension()
+            .and_then(|x| x.to_str())
+            .map(str::to_lowercase);
+        if let Some(ext) = ext.filter(|x| EXTS.contains(&x.as_str())) {
+            out.push((e.into_path(), ext));
         }
     }
 }
