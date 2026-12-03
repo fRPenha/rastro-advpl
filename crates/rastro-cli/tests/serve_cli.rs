@@ -196,7 +196,9 @@ fn api_e_painel() {
 fn aviso_fora_do_loopback() {
     let dir = setup("serve_aviso");
     // AC-008
-    let s = serve(&dir, "0.0.0.0:0", &[]);
+    let mut s = serve(&dir, "0.0.0.0:0", &[]);
+    // Windows não conecta em 0.0.0.0 (erro 10049): o pedido vai pelo loopback.
+    s.addr = s.addr.replace("0.0.0.0", "127.0.0.1");
     assert!(
         s.stderr.contains("sem autenticação") || s.stderr.contains("não tem autenticação"),
         "{}",
