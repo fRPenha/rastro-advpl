@@ -91,6 +91,8 @@ pub fn parse(src: &str, encoding: Encoding) -> FileIr {
             fields: vec![],
             strings: vec![],
             opaque: vec![],
+            menu_texto: vec![],
+            execblock_compostos: vec![],
             diagnostics: lexed.diagnostics,
         },
         st: State {
@@ -188,6 +190,7 @@ impl Parser {
         self.block(t, k0, k1, line);
         self.balance(t);
         self.extract(t);
+        self.menu_texto(t);
     }
 
     fn directive(&mut self, tok: &Token) {
@@ -403,6 +406,84 @@ impl Parser {
         });
     }
 
+    fn menu_texto(&mut self, t: &[Token]) {
+        if !self.pre.is_empty() {
+            return;
+        }
+        let ident =
+            |x: &Token<'_>, nome: &str| x.kind == Kind::Ident && x.text.eq_ignore_ascii_case(nome);
+        let rot = |x| ident(x, "arotina");
+        let rows = match t {
+            [add, open, array, comma, row @ .., close]
+                if ident(add, "aadd")
+                    && open.kind == Kind::LParen
+                    && rot(array)
+                    && comma.kind == Kind::Comma
+                    && close.kind == Kind::RParen
+                    && row.len() == 9 =>
+            {
+                row
+            }
+            [array, op, open, rows @ .., close] | [_, array, op, open, rows @ .., close]
+                if rot(array)
+                    && matches!(op.text, ":=" | "=")
+                    && open.kind == Kind::LBrace
+                    && close.kind == Kind::RBrace
+                    && (ident(&t[0], "local") || rot(&t[0])) =>
+            {
+                rows
+            }
+            _ => return,
+        };
+        // shortcut: ações em linhas de quatro campos literais, evoluir com fixtures de menus de outro formato.
+        for chunk in rows.chunks(10) {
+            use Kind::*;
+            let row = match chunk {
+                [row @ .., comma] if chunk.len() == 10 && comma.kind == Comma => row,
+                row if row.len() == 9 => row,
+                _ => break,
+            };
+            if row.iter().map(|x| x.kind).ne([
+                LBrace, Str, Comma, Str, Comma, Number, Comma, Number, RBrace,
+            ]) {
+                break;
+            }
+            let action = &row[3];
+            let texto = action.text.trim();
+            let (nome, execblock) = if nome_simbolo(texto) {
+                (texto, false)
+            } else {
+                let inner = lex(texto);
+                let [call, open, alvo, rest @ .., close] = inner.tokens.as_slice() else {
+                    continue;
+                };
+                if !inner.diagnostics.is_empty()
+                    || !ident(call, "execblock")
+                    || open.kind != LParen
+                    || alvo.kind != Str
+                    || close.kind != RParen
+                    || !texto.ends_with(')')
+                    || !nome_simbolo(alvo.text)
+                    || rest.len() > 4
+                    || rest.len() % 2 != 0
+                    || rest.chunks_exact(2).any(|pair| {
+                        pair[0].kind != Comma
+                            || !matches!(pair[1].text.to_ascii_uppercase().as_str(), ".T." | ".F.")
+                    })
+                {
+                    continue;
+                }
+                (alvo.text, true)
+            };
+            self.ir.menu_texto.push(crate::ir::MenuTexto {
+                nome: upper(nome),
+                linha: action.line,
+                chamador: self.func,
+                execblock,
+            });
+        }
+    }
+
     fn extract(&mut self, t: &[Token]) {
         for (i, x) in t.iter().enumerate() {
             match x.kind {
@@ -444,6 +525,9 @@ impl Parser {
                     } else if name == "EXECBLOCK"
                         && t.get(i + 2).is_some_and(|a| a.kind == Kind::Str)
                     {
+                        if matches!(a.first(), Some(None)) {
+                            self.ir.execblock_compostos.push((self.func, x.line));
+                        }
                         self.call(
                             format!("U_{}", upper(t[i + 2].text)),
                             CallKind::ExecBlock,
@@ -470,6 +554,14 @@ impl Parser {
             }
         }
     }
+}
+
+fn nome_simbolo(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// Literal string de cada argumento da chamada cujo `(` está em `t[open]`.

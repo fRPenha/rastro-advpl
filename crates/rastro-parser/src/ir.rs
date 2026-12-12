@@ -118,6 +118,16 @@ pub struct FileIr {
     pub calls: Vec<Call>,
     pub fields: Vec<Field>,
     pub strings: Vec<StrLit>,
+    pub menu_texto: Vec<MenuTexto>,
+    pub execblock_compostos: Vec<(Option<usize>, u32)>,
     pub opaque: Vec<Opaque>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MenuTexto {
+    pub nome: String,
+    pub linha: u32,
+    pub chamador: Option<usize>,
+    pub execblock: bool,
 }

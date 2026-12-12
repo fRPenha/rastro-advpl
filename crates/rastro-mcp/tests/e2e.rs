@@ -279,3 +279,42 @@ async fn impacto_caminho_hubs_iguais_ao_nucleo() {
     assert_eq!(r.is_error, Some(true), "{}", text(&r));
     c.cancel().await.unwrap();
 }
+
+#[tokio::test]
+async fn brief_mcp_referencia_textual_publica() {
+    let db = indexed("mcp_referencia_textual");
+    let dir = db.parent().unwrap().parent().unwrap();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/referencia-textual/menu.prw");
+    std::fs::copy(fixture, dir.join("menu.prw")).unwrap();
+    std::fs::write(
+        dir.join("nomes.prw"),
+        r#"User Function Nomes()
+Local aRotina := {{"Ver", "DEMOVISU", 0, 2}, {"Ver", "U_DEMOALVO", 0, 2}}
+Return
+"#,
+    )
+    .unwrap();
+    rastro_index::index(dir).unwrap();
+    let c = client(&db).await;
+    for (key, secao) in [
+        ("U_DEMOCANC", "## Referenciado por texto"),
+        ("U_DEMOVISU", "## Referenciado por texto"),
+        ("U_DEMOALVO", "## Chamado por"),
+        ("U_DEMODINA", "3 chamadas dinâmicas"),
+    ] {
+        let r = call(&c, "brief", serde_json::json!({"symbol": key})).await;
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
+        assert!(text(&r).contains(secao), "{}", text(&r));
+        assert_eq!(
+            text(&r).contains("baixa certeza"),
+            key == "U_DEMOALVO",
+            "{}",
+            text(&r)
+        );
+        if key != "U_DEMOALVO" {
+            assert!(!text(&r).contains("## Chamado por"), "{}", text(&r));
+        }
+    }
+    c.cancel().await.unwrap();
+}

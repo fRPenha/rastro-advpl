@@ -164,6 +164,28 @@ rastro brief MsExecAuto --dir fixtures/advpl
 Tabela, campo e parâmetro saem agrupados por tipo de uso, por exemplo
 `## Usado por (table)` no `rastro brief SA1`.
 
+### Referências textuais de menu
+
+Reindexe para ver **Referenciado por texto** no `brief` do CLI ou MCP.
+O índice reconhece a ação literal em `aAdd(aRotina, {...})` e nas linhas
+literais de `aRotina := {{...}}`. O formato reconhecido é
+`{título, ação, número, número}`. A ação `ExecBlock("NOME")` aceita até dois
+argumentos booleanos literais. Um nome exato na mesma posição aparece
+separadamente como **Nome em ação de menu (baixa certeza)** se corresponder à
+chave global exata. Por exemplo, uma ação `"DEMO"` pode apontar para
+`Function DEMO`. Para sinalizar `User Function DEMO` pelo nome da ação,
+use `"U_DEMO"`. Nas expressões `ExecBlock`, a forma literal com ou sem
+`U_` continua aceita.
+
+Comentários, menus em regiões condicionais de compilação e destinos ambíguos
+ficam fora. A evidência indica texto associado ao símbolo. Chamadas confirmadas,
+impacto e seleção de candidatos de `dead-code` usam as arestas existentes.
+O `brief` também conta chamadas dinâmicas da rotina, inclusive `ExecBlock`
+com concatenação no primeiro argumento. Essa contagem é um diagnóstico
+adicional e mantém a classificação legada das arestas para essas expressões.
+Em índices antigos, reindexe para
+incluir a contagem adicional e as referências de menu.
+
 ### Com dicionário
 
 Índice feito com `--dict` (ver [dicionario.md](dicionario.md)) completa o

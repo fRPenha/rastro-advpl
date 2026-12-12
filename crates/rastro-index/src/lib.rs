@@ -15,6 +15,14 @@ pub mod grafo;
 pub mod query;
 pub mod uso;
 
+fn tem_referencias_textuais(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'referencias_textuais')",
+        [],
+        |r| r.get(0),
+    )
+}
+
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// Extensões de fonte (as mesmas do `bench`).
@@ -33,6 +41,11 @@ CREATE TABLE IF NOT EXISTS edges(src INTEGER, dst TEXT NOT NULL, kind TEXT NOT N
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, kind);
 CREATE INDEX IF NOT EXISTS edges_file ON edges(file);
 CREATE INDEX IF NOT EXISTS edges_src ON edges(src);
+CREATE TABLE IF NOT EXISTS referencias_textuais(file INTEGER NOT NULL, src INTEGER, line INTEGER NOT NULL,
+  dst TEXT NOT NULL, kind TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS referencias_file ON referencias_textuais(file);
+CREATE INDEX IF NOT EXISTS referencias_dst ON referencias_textuais(dst, kind);
+CREATE INDEX IF NOT EXISTS referencias_src ON referencias_textuais(src, kind);
 CREATE TABLE IF NOT EXISTS warnings(kind TEXT NOT NULL, prefix TEXT NOT NULL, keys TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS dict_attrs(symbol INTEGER NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS dict_attrs_symbol ON dict_attrs(symbol);
@@ -189,6 +202,7 @@ pub fn index_full(dir: &Path, dict: Option<&Path>, uso: Option<&Path>) -> Result
             "edges",
             "fts",
             "warnings",
+            "referencias_textuais",
             "dict_attrs",
             "usage",
         ] {
@@ -372,6 +386,7 @@ fn forget(tx: &Connection, id: i64, rel: &str) -> rusqlite::Result<()> {
     for t in [
         "files WHERE id",
         "edges WHERE file",
+        "referencias_textuais WHERE file",
         "fts WHERE file",
         "usage WHERE file",
     ] {
@@ -429,6 +444,24 @@ fn store(
         fts.execute(params![key, "symbol", fid, f.line])?;
         if f.kind == FuncKind::Static {
             statics.insert(f.name.as_str(), key);
+        }
+    }
+    if !ir.menu_texto.is_empty() || !ir.execblock_compostos.is_empty() {
+        let mut refs = tx.prepare_cached(
+            "INSERT INTO referencias_textuais(file, src, line, dst, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for r in &ir.menu_texto {
+            let key = if r.execblock && !r.nome.starts_with("U_") {
+                format!("U_{}", r.nome)
+            } else {
+                r.nome.clone()
+            };
+            let kind = if r.execblock { "execblock" } else { "nome" };
+            refs.execute(params![fid, r.chamador.map(|i| ids[i]), r.linha, key, kind])?;
+        }
+        for &(src, linha) in &ir.execblock_compostos {
+            // O diagnóstico fica fora do grafo para preservar as arestas legadas.
+            refs.execute(params![fid, src.map(|i| ids[i]), linha, "", "dinamico"])?;
         }
     }
     let mut gravados = std::collections::HashSet::new();

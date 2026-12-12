@@ -167,8 +167,19 @@ pub fn dead(conn: &Connection, dir: &Path) -> crate::Result<Dead> {
         (true, Some(n)) => format!("log cobre {n} dias (< {JANELA})"),
     };
 
+    let dinamicos_extras = if crate::tem_referencias_textuais(conn)? {
+        conn.query_row(
+            "SELECT count(DISTINCT r.file) FROM referencias_textuais r
+             WHERE r.kind = 'dinamico' AND NOT EXISTS
+                (SELECT 1 FROM edges e WHERE e.file = r.file AND e.kind = 'dynamic')",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as usize
+    } else {
+        0
+    };
     let mut d = Dead {
-        dinamicos: dyn_files.len(),
+        dinamicos: dyn_files.len() + dinamicos_extras,
         ..Default::default()
     };
     let mut st = conn.prepare(
@@ -268,6 +279,7 @@ pub fn text(d: &Dead, min: Nivel, limit: usize) -> String {
         "\nCom uso real: {}\nExcluídos por padrão de entrada: {}\nExcluídos por anotação TLPP: {}\nFontes com chamada dinâmica: {}\n",
         d.com_uso, d.entradas, d.anotadas, d.dinamicos
     );
+    out.push_str("Aviso: ausência de chamador indexado não prova ausência de uso. Referências textuais e destinos dinâmicos não confirmam execução.\n");
     out
 }
 
