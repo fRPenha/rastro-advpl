@@ -169,6 +169,7 @@ pub fn brief(conn: &Connection, symbol: &str) -> Result<String> {
         "Chamado por",
         callers.iter().map(|(k, f, l)| format!("`{k}` ({f}:{l})")),
     );
+    referencias_textuais(conn, &s, &mut out)?;
     let menu = rows(
         conn,
         "SELECT s.key, f.path, e.line FROM edges e
@@ -227,6 +228,59 @@ pub fn brief(conn: &Connection, symbol: &str) -> Result<String> {
         .collect::<rusqlite::Result<_>>()?;
     section(&mut out, "Avisos", warns.into_iter());
     Ok(cap(out))
+}
+
+fn referencias_textuais(conn: &Connection, s: &Sym, out: &mut String) -> Result<()> {
+    let tem_tabela = crate::tem_referencias_textuais(conn)?;
+    let extras = if tem_tabela {
+        conn.query_row(
+            "SELECT count(*) FROM referencias_textuais WHERE src = ?1 AND kind = 'dinamico'",
+            [s.id],
+            |r| r.get::<_, i64>(0),
+        )?
+    } else {
+        0
+    };
+    let dinamicas = extras
+        + conn.query_row(
+            "SELECT count(*) FROM edges WHERE src = ?1 AND kind = 'dynamic'",
+            [s.id],
+            |r| r.get::<_, i64>(0),
+        )?;
+    if dinamicas > 0 {
+        let _ = writeln!(
+            out,
+            "\nAviso: {dinamicas} chamadas dinâmicas com destino não resolvido."
+        );
+    }
+    if !tem_tabela {
+        return Ok(());
+    }
+    for (kind, titulo) in [
+        ("execblock", "Referenciado por texto"),
+        ("nome", "Nome em ação de menu (baixa certeza)"),
+    ] {
+        let refs = rows(
+            conn,
+            "SELECT coalesce(origem.key, '-'), f.path, r.line
+         FROM referencias_textuais r JOIN files f ON f.id = r.file
+         LEFT JOIN symbols origem ON origem.id = r.src
+         JOIN symbols alvo ON alvo.id = ?1 AND alvo.scope = 'global'
+         WHERE r.kind = ?2 AND r.dst = alvo.key
+           AND (r.kind = 'nome' OR alvo.kind = 'user')
+           AND (SELECT count(*) FROM symbols s WHERE s.key = r.dst) = 1
+         AND NOT EXISTS (SELECT 1 FROM warnings w WHERE w.kind = 'colisao10'
+                         AND w.prefix = substr(alvo.key, 1, 10))
+         ORDER BY f.path, r.line, origem.key",
+            params![s.id, kind],
+        )?;
+        section(
+            out,
+            titulo,
+            refs.into_iter().map(|(k, f, l)| format!("`{k}` ({f}:{l})")),
+        );
+    }
+    Ok(())
 }
 
 /// Brief de nome sem definição nos fontes, montado pelas arestas que chegam nele (D-012

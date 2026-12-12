@@ -3,6 +3,14 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Unreleased]
+
+### Adicionado
+
+- `brief` e MCP sinalizam referências textuais em ações literais de
+  `aRotina`, em seção separada das chamadas confirmadas. O diagnóstico
+  informa destinos dinâmicos e preserva a seleção de `dead-code`.
+
 ## [0.1.0] - 2026-12-03
 
 Primeira versão pública.

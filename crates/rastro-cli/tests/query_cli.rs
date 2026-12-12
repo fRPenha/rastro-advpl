@@ -200,3 +200,75 @@ fn dicionario_index_verify_e_coluna_ausente() {
         out(&o)
     );
 }
+
+#[test]
+fn referencias_textuais_de_menu_e_incrementais() {
+    let dir = copia("cli_refs_menu", false);
+    let d = dir.to_str().unwrap();
+    let fonte = dir.join("menu.prw");
+    let original = include_str!("../../../fixtures/referencia-textual/menu.prw");
+    std::fs::write(
+        &fonte,
+        format!(
+            r#"{original}
+User Function MenuTest()
+Local aRotina := {{{{"Ver", "DEMOVISU", 0, 2}}, {{"Ver", "DEMOCANCX", 0, 2}}}}
+aAdd(aRotina, {{"Ver", "U_DEMOALVO", 0, 2}})
+aAdd(aRotina, {{"Ver", "DEMONAT", 0, 2}})
+Local cInocente := "DEMOCANC"
+aAdd(aRotina, Envolve({{"Ver", "DEMOCANC", 0, 2}}))
+// aAdd(aRotina, {{"Ver", "DEMOCANC", 0, 2}})
+Local cExemplo := 'ExecBlock("DEMOCANC")'
+aAdd(aRotina, {{"Ver", 'ExecBlock(cNome)', 0, 2}})
+aAdd(aRotina, {{"Ver", 'ExecBlock("DEMOCANC" + cNome)', 0, 2}})
+Return
+Function DemoNat()
+Return
+"#
+        ),
+    )
+    .unwrap();
+    assert!(rastro(&["index", d]).status.success());
+    let brief = |s| {
+        let o = rastro(&["brief", s, "--dir", d]);
+        assert!(o.status.success(), "{}", out(&o));
+        out(&o)
+    };
+    let canc = brief("U_DEMOCANC");
+    assert!(
+        canc.contains("Referenciado por texto") && canc.contains("`U_DEMOMENU`"),
+        "{canc}"
+    );
+    assert!(
+        !canc.contains("Chamado por") && !canc.contains("`U_MENUTEST`"),
+        "{canc}"
+    );
+    let visu = brief("U_DEMOVISU");
+    assert!(
+        visu.contains("Referenciado por texto") && !visu.contains("baixa certeza"),
+        "{visu}"
+    );
+    let alvo = brief("U_DEMOALVO");
+    assert!(
+        alvo.contains("Chamado por") && alvo.contains("baixa certeza"),
+        "{alvo}"
+    );
+    assert!(brief("DEMONAT").contains("baixa certeza"));
+    for key in ["U_DEMOMORT", "U_DEMOMORT2"] {
+        assert!(!brief(key).contains("Referenciado por texto"));
+    }
+    assert!(brief("U_DEMODINA").contains("3 chamadas dinâmicas"));
+    std::fs::write(dir.join("dup.prw"), "User Function DemoCanc()\nReturn\n").unwrap();
+    assert!(rastro(&["index", d]).status.success());
+    assert!(!brief("U_DEMOCANC").contains("Referenciado por texto"));
+    std::fs::remove_file(dir.join("dup.prw")).unwrap();
+    assert!(rastro(&["index", d]).status.success());
+    assert!(brief("U_DEMOCANC").contains("Referenciado por texto"));
+    std::fs::write(
+        &fonte,
+        original.replace("ExecBlock(\"DEMOCANC\")", "ExecBlock(\"DEMOCANCX\")"),
+    )
+    .unwrap();
+    assert!(rastro(&["index", d]).status.success());
+    assert!(!brief("U_DEMOCANC").contains("Referenciado por texto"));
+}
