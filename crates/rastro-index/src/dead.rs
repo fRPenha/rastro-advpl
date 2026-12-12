@@ -167,19 +167,8 @@ pub fn dead(conn: &Connection, dir: &Path) -> crate::Result<Dead> {
         (true, Some(n)) => format!("log cobre {n} dias (< {JANELA})"),
     };
 
-    let dinamicos_extras = if crate::tem_referencias_textuais(conn)? {
-        conn.query_row(
-            "SELECT count(DISTINCT r.file) FROM referencias_textuais r
-             WHERE r.kind = 'dinamico' AND NOT EXISTS
-                (SELECT 1 FROM edges e WHERE e.file = r.file AND e.kind = 'dynamic')",
-            [],
-            |r| r.get::<_, i64>(0),
-        )? as usize
-    } else {
-        0
-    };
     let mut d = Dead {
-        dinamicos: dyn_files.len() + dinamicos_extras,
+        dinamicos: dyn_files.len() + crate::fontes_dinamicas_adicionais(conn)?,
         ..Default::default()
     };
     let mut st = conn.prepare(

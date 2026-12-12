@@ -23,6 +23,21 @@ fn tem_referencias_textuais(conn: &Connection) -> rusqlite::Result<bool> {
     )
 }
 
+/// Fontes com diagnóstico de dispatch dinâmico fora das arestas legadas.
+pub fn fontes_dinamicas_adicionais(conn: &Connection) -> rusqlite::Result<usize> {
+    Ok(if crate::tem_referencias_textuais(conn)? {
+        conn.query_row(
+            "SELECT count(DISTINCT r.file) FROM referencias_textuais r
+             WHERE r.kind = 'dinamico' AND NOT EXISTS
+                (SELECT 1 FROM edges e WHERE e.file = r.file AND e.kind = 'dynamic')",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as usize
+    } else {
+        0
+    })
+}
+
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// Extensões de fonte (as mesmas do `bench`).

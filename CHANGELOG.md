@@ -7,6 +7,9 @@ Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- MCP `investigar` agrupa evidências por símbolo, pagina candidatos e pode
+  incluir impacto estático.
+
 - `brief` e MCP sinalizam referências textuais em ações literais de
   `aRotina`, em seção separada das chamadas confirmadas. O diagnóstico
   informa destinos dinâmicos e preserva a seleção de `dead-code`.
