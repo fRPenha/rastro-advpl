@@ -466,7 +466,7 @@ impl Parser {
                     || !nome_simbolo(alvo.text)
                     || rest.len() > 4
                     || rest.len() % 2 != 0
-                    || rest.chunks_exact(2).any(|pair| {
+                    || rest.as_chunks::<2>().0.iter().any(|pair| {
                         pair[0].kind != Comma
                             || !matches!(pair[1].text.to_ascii_uppercase().as_str(), ".T." | ".F.")
                     })
