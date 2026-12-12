@@ -499,12 +499,34 @@ Ferramentas:
 |---|---|---|
 | `brief` | `symbol` | o mesmo Markdown do `rastro brief` |
 | `search` | `text`, `limit` (opcional) | as mesmas linhas do `rastro search` |
+| `investigar` | `text`, `limite`, `offset`, `impacto` | página de candidatos, evidências e impacto estático opcional |
 | `dead_code` | `nivel`, `limit` (padrão 100), `resumo` (opcionais) | o mesmo Markdown do `rastro dead-code` |
 | `impacto` | `symbol`, `niveis`, `limit` (opcionais) | o mesmo Markdown do `rastro impacto` |
 | `caminho` | `from`, `to`, `max` (opcional) | o mesmo Markdown do `rastro caminho`; sem caminho, uma linha que diz isso |
 | `hubs` | `top` (opcional) | o mesmo Markdown do `rastro hubs` |
 | `doc` | `symbol` | o doc em cache e o estado (fresco ou velho); sem cache, o comando que gera. Nunca chama o LLM |
 | `query` | `sql` | resultado de um `SELECT` no índice (SQLite), até 200 linhas separadas por TAB; escrita volta erro. A descrição da ferramenta traz o schema |
+
+### Investigação composta
+
+Exemplo: `{"text":"MARCADOR","limite":3,"impacto":true}`. Para uma consulta
+simples, use `search` ou `brief`.
+
+A operação aceita texto de 3 a 160 caracteres, páginas de 1 a 3 candidatos
+(padrão 2) e até duas evidências por candidato. Cada busca admite até 2.000
+ocorrências textuais e 2.000 chamadas por prefixo. Chamadas vêm antes de menções.
+Dentro de cada grupo, os candidatos com mais chamadores estáticos vêm primeiro.
+`busca_limitada` sinaliza que algum teto cortou ocorrências. A paginação cobre
+os candidatos da amostra. Passe `proximo_offset` como `offset` até receber
+`null`. Use o mesmo índice entre páginas.
+
+A resposta sinaliza chaves ambíguas. Com `impacto: true`, inclui até dois
+níveis de impacto e avisa quando não encontra chamador estático. Referências
+textuais e destinos dinâmicos podem indicar usos fora do grafo.
+
+Para lotes, um cliente pode chamar várias ferramentas e deduplicar candidatos
+pela tupla (chave, arquivo, linha). Ao agrupar, faça a união das evidências
+pela tupla (arquivo, linha, tipo, trecho). O servidor recebe dados declarativos.
 
 Para ligar no Claude Code:
 

@@ -553,6 +553,15 @@ pub fn search(conn: &Connection, text: &str, limit: usize) -> Result<Vec<Hit>> {
     if text.trim().chars().count() < MIN_BUSCA {
         return Ok(vec![]);
     }
+    let mut hits = search_text(conn, text, limit)?;
+    if hits.len() < limit {
+        hits.extend(search_calls(conn, text, limit - hits.len())?);
+    }
+    Ok(hits)
+}
+
+/// Ocorrências textuais ordenadas por relevância FTS.
+pub fn search_text(conn: &Connection, text: &str, limit: usize) -> Result<Vec<Hit>> {
     let phrase = format!("\"{}\"", text.replace('"', "\"\""));
     let mut st = conn.prepare(&format!(
         "SELECT f.path, fts.line, fts.kind, fts.text, s.id, s.key, s.kind
@@ -560,25 +569,26 @@ pub fn search(conn: &Connection, text: &str, limit: usize) -> Result<Vec<Hit>> {
          WHERE fts MATCH ?1 ORDER BY fts.rank, f.path, fts.line LIMIT ?2",
         DONO.replace("LINHA", "fts.line")
     ))?;
-    let mut v: Vec<Hit> = st
+    let v: Vec<Hit> = st
         .query_map(params![phrase, limit as i64], hit)?
         .collect::<rusqlite::Result<_>>()?;
+    Ok(v)
+}
+
+/// Chamadas por prefixo, com limite independente das ocorrências textuais.
+pub fn search_calls(conn: &Connection, text: &str, limit: usize) -> Result<Vec<Hit>> {
     let prefix = text.trim().to_uppercase();
-    if v.len() < limit {
-        // Faixa de prefixo sobre `edges.dst` (maiúsculas): usa o índice `edges_dst`.
-        let mut st = conn.prepare(&format!(
-            "SELECT f.path, e.line, 'call', e.dst, s.id, s.key, s.kind
+    // Faixa de prefixo sobre `edges.dst` (maiúsculas): usa o índice `edges_dst`.
+    let mut st = conn.prepare(&format!(
+        "SELECT f.path, e.line, 'call', e.dst, s.id, s.key, s.kind
              FROM edges e JOIN files f ON f.id = e.file {}
              WHERE e.dst >= ?1 AND e.dst < ?1 || char(1114111) AND e.kind IN ('call', 'execauto')
              GROUP BY f.path, e.line, e.dst ORDER BY f.path, e.line, e.dst LIMIT ?2",
-            DONO.replace("LINHA", "e.line")
-        ))?;
-        let rest = (limit - v.len()) as i64;
-        for h in st.query_map(params![prefix, rest], hit)? {
-            v.push(h?);
-        }
-    }
-    Ok(v)
+        DONO.replace("LINHA", "e.line")
+    ))?;
+    Ok(st
+        .query_map(params![prefix, limit as i64], hit)?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Símbolo do índice, para listas e para o painel (D-011).

@@ -2,6 +2,8 @@
 //! `query`, `dead_code` (D-009), `doc` (D-010, só lê o cache) e `impacto`, `caminho`, `hubs`
 //! (D-014). A conexão é só leitura (D6-1); o servidor nunca escreve no índice (RB-004).
 
+mod investigar;
+
 use rastro_index::{dead, grafo, query};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -79,6 +81,7 @@ impl Server {
         let tools = vec![
             brief_tool(),
             search_tool(),
+            investigar::tool(),
             query_tool(&schema(&conn)?),
             dead_tool(),
             doc_tool(),
@@ -124,6 +127,10 @@ impl Server {
                 query::search(&conn, text("text")?, limit)
                     .map(|hits| hits_text(&hits))
                     .map_err(|e| e.to_string())
+            }
+            "investigar" => {
+                let (text, limite, impacto, offset) = investigar::args(args)?;
+                investigar::run(&conn, text, limite, impacto, offset).map_err(|e| e.to_string())
             }
             "doc" => {
                 rastro_index::doc::ler(&conn, &self.dir, text("symbol")?).map_err(|e| e.to_string())

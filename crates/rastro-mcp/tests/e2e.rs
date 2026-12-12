@@ -64,6 +64,7 @@ async fn lista_as_ferramentas_com_schema_na_query() {
             "doc",
             "hubs",
             "impacto",
+            "investigar",
             "query",
             "search"
         ]
@@ -316,5 +317,138 @@ Return
             assert!(!text(&r).contains("## Chamado por"), "{}", text(&r));
         }
     }
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn investigar_prioriza_chamadas_e_pagina_todos_os_candidatos() {
+    let db = indexed("mcp_investigar_paginas");
+    let dir = db.parent().unwrap().parent().unwrap();
+    let mut mencoes = String::new();
+    for n in 0..61 {
+        mencoes.push_str(&format!(
+            "User Function Texto{n:02}()\n    GetMV(\"MV_EXMFLUX\")\n    Return \"EXMROTINA\"\n"
+        ));
+    }
+    std::fs::write(dir.join("aa_mencoes.prw"), mencoes).unwrap();
+    std::fs::write(
+        dir.join("zz_chamadas.prw"),
+        "User Function Menos()\n    EXMROTINAPRC()\nReturn\n\
+         User Function Mais()\n    EXMROTINAEXC()\nReturn\n\
+         User Function OrigemA()\n    U_Mais()\nReturn\n\
+         User Function OrigemB()\n    U_Mais()\n    U_Menos()\nReturn\n",
+    )
+    .unwrap();
+    rastro_index::index(dir).unwrap();
+    let c = client(&db).await;
+    for (term, total) in [("EXMROTINA", 63), ("MV_EXMFLUX", 61)] {
+        let mut offset = 0;
+        let mut chaves = Vec::new();
+        loop {
+            let r = call(
+                &c,
+                "investigar",
+                serde_json::json!({"text":term,"limite":3,"offset":offset}),
+            )
+            .await;
+            assert_ne!(r.is_error, Some(true), "{}", text(&r));
+            let page: serde_json::Value = serde_json::from_str(&text(&r)).unwrap();
+            let candidatos = page["candidatos"].as_array().unwrap();
+            if offset == 0 && term == "EXMROTINA" {
+                assert_eq!(candidatos[0]["chave"], "U_MAIS");
+                assert_eq!(candidatos[1]["chave"], "U_MENOS");
+                assert_eq!(candidatos[0]["evidencias"][0]["tipo"], "call");
+            }
+            chaves.extend(
+                candidatos
+                    .iter()
+                    .map(|c| c["chave"].as_str().unwrap().to_owned()),
+            );
+            assert_eq!(page["candidatos_omitidos"], total - chaves.len());
+            match page["proximo_offset"].as_u64() {
+                Some(next) => {
+                    assert_eq!(next as usize, chaves.len());
+                    offset = next;
+                }
+                None => break,
+            }
+        }
+        assert_eq!(chaves.len(), total);
+        chaves.sort();
+        chaves.dedup();
+        assert_eq!(chaves.len(), total);
+    }
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn investigar_explica_impacto_vazio() {
+    let db = indexed("mcp_investigar_impacto");
+    let dir = db.parent().unwrap().parent().unwrap();
+    std::fs::write(dir.join("maa.prw"), "User Function EXMALVO()\nReturn\n").unwrap();
+    let menu =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/referencia-textual/menu.prw");
+    std::fs::copy(menu, dir.join("menu.prw")).unwrap();
+    rastro_index::index(dir).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "INSERT INTO edges SELECT NULL, '', 'dynamic', min(id), 1 FROM files",
+        [],
+    )
+    .unwrap();
+    let c = client(&db).await;
+    let r = call(
+        &c,
+        "investigar",
+        serde_json::json!({"text":"U_EXMALVO","impacto":true}),
+    )
+    .await;
+    let page: serde_json::Value = serde_json::from_str(&text(&r)).unwrap();
+    let impacto = &page["candidatos"][0]["impacto"];
+    assert_eq!(impacto["status"], "sem_chamador_estatico");
+    assert_eq!(impacto["itens"], serde_json::json!([]));
+    assert!(impacto["fontes_com_chamada_dinamica"].as_u64().unwrap() > 0);
+    assert!(impacto["aviso"].as_str().unwrap().contains("dinâmica"));
+    let menu = call(
+        &c,
+        "investigar",
+        serde_json::json!({"text":"U_DEMOCANC","impacto":true}),
+    )
+    .await;
+    let page: serde_json::Value = serde_json::from_str(&text(&menu)).unwrap();
+    let aviso = &page["candidatos"][0]["impacto"];
+    assert_eq!(aviso["status"], "sem_chamador_estatico");
+    assert!(
+        aviso["aviso"]
+            .as_str()
+            .unwrap()
+            .contains("Referências textuais")
+    );
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn investigar_trunca_texto_sem_esconder_chamadas() {
+    let db = indexed("mcp_investigar_teto");
+    let dir = db.parent().unwrap().parent().unwrap();
+    let texto = "    Local c := 'EXMLIMITE'\n".repeat(2001);
+    std::fs::write(
+        dir.join("teto.prw"),
+        format!("User Function ExmTexto()\n{texto}Return\nUser Function ExmChama()\n    EXMLIMITEPRC()\nReturn\n"),
+    ).unwrap();
+    rastro_index::index(dir).unwrap();
+    let c = client(&db).await;
+    let result = call(
+        &c,
+        "investigar",
+        serde_json::json!({"text":"EXMLIMITE","limite":1}),
+    )
+    .await;
+    let page: serde_json::Value = serde_json::from_str(&text(&result)).unwrap();
+    assert_eq!(page["busca_limitada"], true);
+    assert_eq!(page["achados_na_amostra"], 2001);
+    assert_eq!(page["candidatos"][0]["chave"], "U_EXMCHAMA");
+    assert_eq!(page["candidatos"][0]["evidencias"][0]["tipo"], "call");
+    assert_eq!(page["proximo_offset"], 1);
     c.cancel().await.unwrap();
 }
